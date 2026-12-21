@@ -278,6 +278,8 @@ def testSendPostsToAgentmailWithIdempotencyKey(monkeypatch):
     assert request.get_header("Idempotency-key") == "recap-1"
     assert request.get_header("Authorization") == "Bearer am_test"
     assert json.loads(request.data) == {"to": ["moi@example.com"], "subject": "Sujet", "text": "Corps"}
+    mailer.send(mail, "Alerte", "Corps", "alert-2026-12-21T11:02:01+00:00")
+    assert calls[-1].get_header("Idempotency-key") == "alert-2026-12-21T1102010000"
 
 
 def testSendRefusesIncompleteConfig(monkeypatch):
@@ -377,7 +379,7 @@ def testClaimRejectsACopyClaimedByAnotherRun(tmp_path):
 
 
 def answers():
-    from candibot.sites.hellowork.questions import Answers
+    from candibot.sites.questions import Answers
 
     return Answers("Madame", "immédiate", 1867.02, "100 % du SMIC")
 
@@ -391,7 +393,7 @@ GMBA_SALARY += [("20000-25000", "20 000€ - 25 000€"), ("85000-100000", "sup�
 
 
 def testAnswersToGmbaQuestions():
-    from candibot.sites.hellowork.questions import answer
+    from candibot.sites.questions import answer
 
     civ = [("", "Choisir une option"), ("1", "Madame"), ("2", "Monsieur")]
     dispo = [("", "Choisir"), ("AVAILABILITY_NOW", "immédiate"), ("AVAILABILITY_2WEEKS", "15 jours")]
@@ -401,7 +403,7 @@ def testAnswersToGmbaQuestions():
 
 
 def testSalaryRangesCanBeMonthlyAndFreeTextGetsSentence():
-    from candibot.sites.hellowork.questions import answer
+    from candibot.sites.questions import answer
 
     monthly = [("", "—"), ("a", "Moins de 1 500 €"), ("b", "1 500 € - 2 000 €"), ("c", "Plus de 2 000 €")]
     assert answer("Prétentions salariales (brut mensuel)", monthly, answers()) == "b"
@@ -409,7 +411,7 @@ def testSalaryRangesCanBeMonthlyAndFreeTextGetsSentence():
 
 
 def testSchoolQuestionsAndUnknownQuestions():
-    from candibot.sites.hellowork.questions import SCHOOL, answer
+    from candibot.sites.questions import SCHOOL, answer
 
     yesNo = [("", "Choisir ma réponse"), ("1", "Oui"), ("2", "Non")]
     assert answer("Souhaitez-vous rejoindre le CFA ITIS *", yesNo, answers()) == SCHOOL
@@ -422,7 +424,7 @@ def testSchoolQuestionsAndUnknownQuestions():
 
 
 def testPhoneAnswerComesFromConfigOnly():
-    from candibot.sites.hellowork.questions import Answers, answer
+    from candibot.sites.questions import Answers, answer
 
     assert answer("Téléphone", None, Answers("", "", 0, "", "06 12 34 56 78")) == "06 12 34 56 78"
     assert answer("Téléphone", None, Answers("", "", 0, "")) is None
@@ -634,7 +636,7 @@ def testRetryRequeuesOnlyFailedOrUnconfirmedOffers(tmp_path):
 
 
 def testEmptyAnswersLeaveQuestionsUnanswered():
-    from candibot.sites.hellowork.questions import Answers, answer
+    from candibot.sites.questions import Answers, answer
 
     empty = Answers("", "", 0, "")
     civ = [("", "Choisir"), ("1", "Madame"), ("2", "Monsieur")]
@@ -883,7 +885,7 @@ def testConfigChecksSitesAndLbaSettings(tmp_path):
     assert cfg.search.sites == ("labonnealternance",)
     assert (cfg.lba.romes, cfg.lba.departements) == (("E1103",), ("75",))
     bad = {
-        'contracts = ["CDI"]\nsites = ["indeed"]': "search.sites",
+        'contracts = ["CDI"]\nsites = ["inconnu"]': "search.sites",
         'contracts = ["CDI"]\nsites = ["labonnealternance"]\n' + section: "Alternance",
         lba + '[answers]\nphone = "06"\n[labonnealternance]\nromes = ["marketing"]': "codes ROME",
         lba + '[labonnealternance]\nromes = ["E1103"]': "answers.phone",

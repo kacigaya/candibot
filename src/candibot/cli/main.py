@@ -1,9 +1,10 @@
-"""Bot de candidature sur HelloWork et La bonne alternance (CDI, CDD, alternance, stage…).
+"""Bot de candidature sur HelloWork, Indeed et La bonne alternance (CDI, CDD, alternance, stage…).
 
 candibot run            cherche, note et rédige, sans rien envoyer
 candibot run --send     envoie aussi les candidatures prêtes
 candibot status         compte les offres par statut
-candibot check          vérifie les sites choisis (sélecteurs HelloWork, API), sans rien envoyer
+candibot check          vérifie les sites choisis (sélecteurs HelloWork et Indeed, API), sans rien envoyer
+candibot login          connecte le compte Indeed avec le code reçu par email (data/otp.txt)
 candibot review         relit les lettres prêtes : garder, modifier ou refuser
 candibot retry ID…      remet des offres failed ou needs_review dans la file d'envoi
 candibot dashboard      écrit le tableau de bord HTML dans data/dashboard.html
@@ -21,7 +22,7 @@ from candibot.cli import commands
 from candibot.core import gluetun
 from candibot.core.config import load
 from candibot.core.store import OUTCOMES, Store
-from candibot.pipeline.runner import check, run
+from candibot.pipeline.runner import check, login, run
 from candibot.reports import dashboard
 
 
@@ -39,6 +40,7 @@ def main() -> None:
     )
     sub.add_parser("status", help="nombre d'offres par statut")
     sub.add_parser("check", help="vérifier les sites choisis, sans rien envoyer")
+    sub.add_parser("login", help="connecter le compte Indeed avec le code reçu par email (data/otp.txt)")
     sub.add_parser("review", help="relire les lettres prêtes : garder, modifier ou refuser")
     retryP = sub.add_parser("retry", help="remettre des offres failed ou needs_review dans la file d'envoi")
     retryP.add_argument("ids", nargs="+", metavar="ID", help="identifiant de l'offre")
@@ -50,7 +52,7 @@ def main() -> None:
     args = parser.parse_args()
 
     cfg = load(args.config)
-    if args.command in ("check", "run") and cfg.gluetun:
+    if args.command in ("check", "run", "login") and cfg.gluetun:
         gluetun.enter()
     if args.command in ("status", "review", "retry", "dashboard", "outcome"):
         store = Store(cfg.dataDir / "candibot.db")
@@ -73,6 +75,8 @@ def main() -> None:
     try:
         if args.command == "check":
             sys.exit(0 if asyncio.run(check(cfg)) else 1)
+        if args.command == "login":
+            sys.exit(0 if asyncio.run(login(cfg)) else 1)
         asyncio.run(run(cfg, args.send, args.waitCode))
     except WebSkrapError as exc:
         raise SystemExit(f"WebSkrap : {exc}") from exc

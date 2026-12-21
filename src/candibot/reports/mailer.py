@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -113,7 +114,8 @@ def send(mail: Mail, subject: str, body: str, idempotencyKey: str) -> str:
         headers={
             "Authorization": f"Bearer {key}",
             "Content-Type": "application/json",
-            "Idempotency-Key": idempotencyKey,
+            # AgentMail n'accepte que A-Z a-z 0-9 - . _ ~ (un horodatage ISO contient « : » et « + »).
+            "Idempotency-Key": re.sub(r"[^A-Za-z0-9._~-]", "", idempotencyKey),
         },
         method="POST",
     )

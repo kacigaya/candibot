@@ -12,7 +12,8 @@ rhythm = ""                 # alternance seulement, ex. "3 jours en entreprise, 
 availability = ""           # ex. "dès maintenant"
 
 [search]
-# Sites de recherche, un ou plusieurs parmi : "hellowork", "labonnealternance".
+# Sites de recherche, un ou plusieurs parmi : "hellowork", "indeed", "labonnealternance".
+# "indeed" : compte Indeed connecté une fois avec `candibot login` (voir README).
 # "labonnealternance" : alternance seulement, réglages dans [labonnealternance].
 sites = ["hellowork"]
 queries = ["marketing communication", "marketing digital", "communication digitale"]

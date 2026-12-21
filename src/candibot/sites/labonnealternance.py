@@ -21,7 +21,16 @@ from urllib.parse import urlencode
 from webskrap import WebSkrapSession
 from webskrap.driver.cdp import CDPPage as Page
 
-from candibot.sites.browser import capture, clickVisible, exists, fill, navigate, upload, waitFor
+from candibot.sites.browser import (
+    capture,
+    clickUncovered,
+    clickVisible,
+    exists,
+    fill,
+    navigate,
+    upload,
+    waitFor,
+)
 from candibot.sites.common import ApplyResult, Offer, htmlText
 
 SITE = "labonnealternance"
@@ -172,7 +181,7 @@ async def apply(
     screenshot.parent.mkdir(parents=True, exist_ok=True)
     await capture(page, screenshot.with_name(f"{screenshot.stem}-form.png"))
 
-    await session.human_click(page, SUBMIT)
+    await clickUncovered(session.human_click, page, SUBMIT)
     try:
         await waitFor(
             page,

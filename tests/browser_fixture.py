@@ -5,6 +5,10 @@ from contextlib import asynccontextmanager
 from webskrap import SessionConfig, WebSkrapClient
 
 
+class Redirect(str):
+    pass
+
+
 @asynccontextmanager
 async def simulatedBrowser(handle):
     async with WebSkrapClient(default_config=SessionConfig(channel="chromium")) as client:
@@ -14,12 +18,17 @@ async def simulatedBrowser(handle):
         async def respond(event):
             request = event["request"]
             body = handle(request)
+            headers = [{"name": "Content-Type", "value": "text/html; charset=utf-8"}]
+            code = 200 if body is not None else 204
+            if isinstance(body, Redirect):
+                headers.append({"name": "Location", "value": body})
+                code, body = 302, ""
             await page.send(
                 "Fetch.fulfillRequest",
                 {
                     "requestId": event["requestId"],
-                    "responseCode": 200 if body is not None else 204,
-                    "responseHeaders": [{"name": "Content-Type", "value": "text/html; charset=utf-8"}],
+                    "responseCode": code,
+                    "responseHeaders": headers,
                     "body": base64.b64encode((body or "").encode()).decode(),
                 },
             )
