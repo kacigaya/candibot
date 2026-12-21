@@ -918,3 +918,24 @@ def testSendRoutesLbaOffersToTheApi(tmp_path, monkeypatch):
     assert sent == [(offer.url, "0600000000")]
     assert store.counts() == {"applied": 1, "drafted": 1}
     store.close()
+
+
+def testBrowserConfiguration(tmp_path):
+    from candibot import cli
+    from candibot.config import load
+
+    cfg = load(writeConfig(tmp_path, 'contracts = ["CDI"]\n[browser]\ngluetun = true'))
+    assert cfg.gluetun
+    browser = cli.browserConfig(cfg)
+    assert browser.solve_cloudflare and browser.chromium_sandbox
+    assert browser.user_data_dir == tmp_path / "data" / "browser"
+    with pytest.raises(SystemExit, match="browser.gluetun"):
+        load(writeConfig(tmp_path, 'contracts = ["CDI"]\n[browser]\ngluetun = "false"'))
+
+
+def testGluetunStopsWhenContainerIsDown(monkeypatch):
+    from candibot import cli
+
+    monkeypatch.setattr(cli.subprocess, "check_output", lambda *args, **kwargs: "")
+    with pytest.raises(SystemExit, match="Gluetun"):
+        cli.enterGluetun()

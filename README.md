@@ -65,6 +65,12 @@ Ensuite :
 
 `config.toml`, `.env` et `data/` sont ignorés par Git.
 
+### Réseau Gluetun sous Linux
+
+Pour utiliser le conteneur Podman système `gluetun`, activez `gluetun = true` dans la section `[browser]` de `config.toml`. Par défaut, les nouvelles installations utilisent le réseau de l’hôte.
+
+Les commandes `run` et `check` utilisent alors le réseau du conteneur pour Chromium, les API, le modèle et les emails. Elles exigent que `sudo -n` autorise l’inspection du conteneur et l’entrée dans son espace réseau avec `nsenter`. Le bot reprend ensuite l’identité de l’utilisateur avec `runuser` et recharge `.env`. Placez les clés dans ce fichier car `sudo` peut filtrer les variables du terminal. Si le réseau du conteneur est indisponible, la commande s’arrête.
+
 ### Mise en place avec un agent
 
 Un agent de code peut faire la configuration avec vous. Le skill [`setup-candibot`](.agents/skills/setup-candibot/SKILL.md) lui indique les questions à poser. L'agent écrit ensuite `config.toml` et vérifie qu'il se charge. Codex le lit dans `.agents/skills/`, Claude Code dans `.claude/skills/`, et `.codex/skills/` sert aux anciennes versions de Codex : ces deux derniers dossiers sont des liens symboliques vers le premier.

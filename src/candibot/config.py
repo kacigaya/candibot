@@ -71,6 +71,7 @@ class Config:
     agent: str  # clé de AGENTS
     models: list[str]  # dans l'ordre d'essai
     mail: Mail
+    gluetun: bool = False
 
     @property
     def dataDir(self) -> Path:
@@ -131,7 +132,11 @@ def load(path: Path) -> Config:
     if not 0 <= low <= high:
         raise SystemExit("search.pause_seconds doit valoir [min, max] avec 0 <= min <= max")
 
+    gluetun = raw.get("browser", {}).get("gluetun", False)
+    if not isinstance(gluetun, bool):
+        raise SystemExit("browser.gluetun doit être un booléen")
     return Config(
+        gluetun=gluetun,
         answers=Answers(
             civility=a.get("civility", ""),
             availability=a.get("availability", ""),

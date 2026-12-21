@@ -14,6 +14,7 @@ import argparse
 import asyncio
 import hashlib
 import os
+import pwd
 import random
 import shutil
 import subprocess
@@ -454,6 +455,48 @@ def writeDashboard(store: Store, path: Path) -> None:
     print(f"tableau de bord écrit dans {path}")
 
 
+def enterGluetun() -> None:
+    sudo = ["/usr/bin/sudo", "-n"]
+    try:
+        network = subprocess.check_output(
+            [
+                *sudo,
+                "/usr/bin/podman",
+                "inspect",
+                "--type",
+                "container",
+                "-f",
+                "{{if .State.Running}}{{.NetworkSettings.SandboxKey}}{{end}}",
+                "gluetun",
+            ],
+            text=True,
+        ).strip()
+        if not network.startswith("/run/netns/netns-"):
+            raise SystemExit("Réseau Gluetun indisponible")
+        if Path(network).samefile("/proc/self/ns/net"):
+            return
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise SystemExit(f"Réseau Gluetun inaccessible : {exc}") from exc
+    user = pwd.getpwuid(os.getuid()).pw_name
+    os.execv(
+        sudo[0],
+        [
+            *sudo,
+            "/usr/bin/nsenter",
+            f"--net={network}",
+            "--",
+            "/usr/sbin/runuser",
+            "-u",
+            user,
+            "--",
+            "/usr/bin/env",
+            f"PATH={os.environ['PATH']}",
+            sys.executable,
+            *sys.argv,
+        ],
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="candibot", description=__doc__.splitlines()[0])
     parser.add_argument("--config", type=Path, default=Path("config.toml"))
@@ -479,6 +522,8 @@ def main() -> None:
     args = parser.parse_args()
 
     cfg = load(args.config)
+    if args.command in ("check", "run") and cfg.gluetun:
+        enterGluetun()
     if args.command in ("status", "review", "retry", "dashboard", "outcome"):
         store = Store(cfg.dataDir / "candibot.db")
         try:

@@ -75,3 +75,6 @@ models = ["opencode/big-pickle", "opencode/mimo-v2.6-flash-free"]
 # l'afficher dans le terminal seulement. Clé API : AGENTMAIL_API_KEY dans .env.
 inbox = ""                  # ex. candibot@agentmail.to
 to = ""
+
+[browser]
+gluetun = false
