@@ -928,6 +928,7 @@ def testBrowserConfiguration(tmp_path):
     assert cfg.gluetun
     browser = cli.browserConfig(cfg)
     assert browser.solve_cloudflare and browser.chromium_sandbox
+    assert browser.uses_virtual_display()
     assert browser.user_data_dir == tmp_path / "data" / "browser"
     with pytest.raises(SystemExit, match="browser.gluetun"):
         load(writeConfig(tmp_path, 'contracts = ["CDI"]\n[browser]\ngluetun = "false"'))

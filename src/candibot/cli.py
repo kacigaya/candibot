@@ -297,6 +297,7 @@ def browserConfig(cfg: Config) -> SessionConfig:
         solve_cloudflare=SOLVE_CLOUDFLARE,
         channel="chromium",
         headless=True,
+        virtual_display=True,
         # Profil persistant : cookies et compte HelloWork conservés d'un passage à l'autre.
         user_data_dir=cfg.dataDir / "browser",
     )
