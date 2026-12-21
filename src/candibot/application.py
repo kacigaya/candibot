@@ -4,17 +4,29 @@ Sélecteurs relevés sur le site le 22/10/2026. Si HelloWork change son formulai
 les corrections se font ici. `candibot check` vérifie ces sélecteurs sans rien envoyer.
 """
 
+import asyncio
 import json
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from patchright.async_api import Locator, Page
-from patchright.async_api import TimeoutError as PlaywrightTimeout
 from webskrap import WebSkrapSession
+from webskrap.driver.cdp import CDPPage as Page
+from webskrap.driver.cdp_dom import Frame, element_action, human_click, query_elements
 
 from candibot import questions
+from candibot.browser import (
+    capture,
+    clickVisible,
+    exists,
+    fill,
+    navigate,
+    settleForm,
+    upload,
+    visibleElements,
+    waitFor,
+)
 from candibot.hellowork import BASE, EXTERNAL, dismissCookies, fetchOffer, parseSearch, searchUrl
 
 # Fiche encore en ligne mais offre close : plus de bouton « Postuler ».
@@ -34,31 +46,27 @@ class ApplyResult:
     detail: str
 
 
-async def humanClick(session: WebSkrapSession, page: Page, selector: str) -> None:
-    """Clic à la souris sur une trajectoire humaine (WebSkrap).
-
-    `human_click` clique à des coordonnées : si un calque recouvre la cible,
-    c'est lui qui recevrait le clic. Le clic d'essai de Playwright vérifie
-    d'abord que la cible est visible, stable et non masquée, sans cliquer.
-    """
-    await page.locator(selector).click(trial=True)
-    await session.human_click(page, selector)
+async def openApplication(page: Page) -> None:
+    selector = "[data-cy='applyButtonHeader']"
+    if not await clickVisible(page, selector):
+        raise TimeoutError(selector)
+    await waitFor(page, "s => !!document.querySelector(s)", f"{APPLY} [data-cy='submitButton']")
 
 
-async def _answerQuestions(page: Page, submit: Locator, answers: questions.Answers) -> str | None:
+async def _answerQuestions(page: Page, submit, answers: questions.Answers) -> str | None:
     """Répond aux questions obligatoires vides du formulaire de `submit`.
 
     Renvoie le libellé de la question si elle trahit une annonce d'école, sinon None.
     Les questions inconnues restent vides : `_blockingFields` les signalera.
     """
-    fields = await submit.evaluate(
-        """b => b.form ? [...b.form.elements].filter(e => e.required && e.offsetParent !== null
+    fields = await submit.call(
+        """function () { const b = this; return b.form ? [...b.form.elements].filter(e => e.required && e.offsetParent !== null
                 && !e.value && (e.tagName === 'SELECT' || ['text', 'number', 'tel'].includes(e.type)))
             .map(e => ({
                 name: e.name,
                 label: ((e.labels && e.labels[0] && e.labels[0].innerText) || e.getAttribute('aria-label') || '').trim(),
                 options: e.tagName === 'SELECT' ? [...e.options].map(o => [o.value, o.text.trim()]) : null,
-            })) : []"""
+            })) : [] }"""
     )
     for field in fields:
         options = [tuple(o) for o in field["options"]] if field["options"] is not None else None
@@ -67,21 +75,23 @@ async def _answerQuestions(page: Page, submit: Locator, answers: questions.Answe
             return field["label"]
         if value is None or not field["name"]:
             continue
-        target = page.locator(f"{APPLY} [name={json.dumps(field['name'])}]")
+        target = f"{APPLY} [name={json.dumps(field['name'])}]"
         if options is None:
-            await target.fill(value)
+            await fill(page, target, value)
         else:
-            await target.select_option(value)
+            await element_action(page, "select", target, [[value]])
     return None
 
 
-async def _fillIfEmpty(zone: Locator, selector: str, value: str) -> None:
-    field = zone.locator(selector)
-    if await field.count() and await field.is_visible() and not await field.input_value():
-        await field.fill(value)
+async def _fillIfEmpty(page: Page, selector: str, value: str) -> None:
+    target = f"{APPLY} {selector}"
+    if await page.evaluate(
+        "s => {const e = document.querySelector(s); return e?.checkVisibility() && !e.value}", target
+    ):
+        await fill(page, target, value)
 
 
-async def _blockingFields(submit: Locator) -> list[str]:
+async def _blockingFields(submit) -> list[str]:
     """Champs obligatoires visibles et vides du formulaire de `submit`.
 
     On ne soumet jamais une étape incomplète : `form.elements` inclut aussi les
@@ -89,15 +99,15 @@ async def _blockingFields(submit: Locator) -> list[str]:
     """
     # Les cases à cocher sont masquées et stylées via leur <label> : un champ
     # compte comme visible si lui-même ou l'un de ses labels l'est.
-    return await submit.evaluate(
-        """b => b.form ? [...b.form.elements].filter(e => e.required
+    return await submit.call(
+        """function () { const b = this; return b.form ? [...b.form.elements].filter(e => e.required
                 && (e.offsetParent !== null || [...(e.labels || [])].some(l => l.offsetParent !== null))
                 && (e.type === 'checkbox' || e.type === 'radio' ? !e.checked : !e.value))
-            .map(e => e.name || e.id) : ['(bouton hors formulaire)']"""
+            .map(e => e.name || e.id) : ['(bouton hors formulaire)'] }"""
     )
 
 
-async def _enterCode(page: Page, zone: Locator, code: str) -> None:
+async def _enterCode(page: Page, code: str) -> None:
     """Saisit le code dans les cases de l'étape de validation.
 
     HelloWork affiche une case par chiffre et valide seul au 6ᵉ : on tape dans la
@@ -106,14 +116,22 @@ async def _enterCode(page: Page, zone: Locator, code: str) -> None:
     """
     if not re.fullmatch(r"\d{6}", code):
         raise ValueError(f"code invalide : {code!r}")
-    first = zone.locator("[data-cy='otp-input-1'], input[aria-label='Chiffre 1 du code']").first
-    await first.click()
-    await page.keyboard.type(code, delay=150)
-    await page.wait_for_timeout(3_000)
-    validate = zone.get_by_role("button", name="Valider")
-    if await validate.count() and await validate.first.is_visible() and await validate.first.is_enabled():
-        await validate.first.click()
-    await _settle(page)
+    if not await clickVisible(
+        page, f"{APPLY} :is([data-cy='otp-input-1'], input[aria-label='Chiffre 1 du code'])"
+    ):
+        raise RuntimeError("Champ de validation introuvable")
+    for digit in code:
+        await page.send("Input.insertText", {"text": digit})
+        await asyncio.sleep(0.15)
+    await asyncio.sleep(3)
+    async with query_elements(
+        Frame(page, page, ""),
+        """() => [...document.querySelectorAll('#postuler button')]
+        .filter(b => b.checkVisibility() && !b.disabled && b.innerText.trim() === 'Valider')""",
+    ) as buttons:
+        if len(buttons) == 1:
+            await human_click(buttons[0], description="Valider", timeout_s=10)
+    await settleForm(page)
 
 
 MY_APPLICATIONS = f"{BASE}/fr-fr/candidat/mes-candidatures.html"
@@ -190,14 +208,18 @@ def isListed(cards: list[str], title: str, company: str) -> bool:
     return False
 
 
+class SessionExpired(RuntimeError):
+    pass
+
+
 async def myApplications(page: Page) -> list[str]:
     """Texte de chaque carte de la page « Mes candidatures » (première page, les plus récentes)."""
-    await page.goto(MY_APPLICATIONS, wait_until="domcontentloaded")
-    if "mes-candidatures" not in page.url:
-        raise RuntimeError(f"« Mes candidatures » inaccessible (session HelloWork expirée ?) : {page.url}")
-    return await page.eval_on_selector_all(
-        "a[href*='/candidat/mes-candidatures/']",
-        """links => links.map(a => {
+    await navigate(page, MY_APPLICATIONS)
+    url = await page.evaluate("location.href")
+    if "mes-candidatures" not in url:
+        raise SessionExpired(f"« Mes candidatures » inaccessible (session HelloWork expirée ?) : {url}")
+    return await page.evaluate(
+        """[...document.querySelectorAll("a[href*='/candidat/mes-candidatures/']")].map(a => {
             let card = a;
             while (card.parentElement && card.innerText.trim().length < 40) card = card.parentElement;
             return card.innerText;
@@ -240,81 +262,81 @@ async def apply(
     try:
         if isListed(await myApplications(page), title, company):
             return ApplyResult("applied", "déjà dans « Mes candidatures », rien de renvoyé")
-    except RuntimeError:
+    except SessionExpired:
         pass  # pas encore de compte connecté : la première candidature le créera
 
-    await page.goto(url, wait_until="domcontentloaded")
+    await navigate(page, url)
     await dismissCookies(page)
-    content = await page.content()
+    content = await page.evaluate("document.documentElement.outerHTML")
     if EXTERNAL.search(content):
         return ApplyResult("external", "candidature sur le site du recruteur ou d'un partenaire")
-    if not await page.locator("[data-cy='applyButtonHeader']").count() and EXPIRED.search(content):
+    if not await exists(page, "[data-cy='applyButtonHeader']") and EXPIRED.search(content):
         return ApplyResult("rejected", "offre expirée")
 
-    await humanClick(session, page, "[data-cy='applyButtonHeader'] >> nth=0")
-    zone = page.locator(APPLY)
-    await zone.locator("[data-cy='submitButton']").wait_for(state="attached", timeout=15_000)
+    await openApplication(page)
 
     # Profil déjà connecté : HelloWork pré-remplit ou masque ces champs.
-    await _fillIfEmpty(zone, "input[name='Firstname']", firstName)
-    await _fillIfEmpty(zone, "input[name='LastName']", lastName)
-    await _fillIfEmpty(zone, "input[name='Email']", email)
+    await _fillIfEmpty(page, "input[name='Firstname']", firstName)
+    await _fillIfEmpty(page, "input[name='LastName']", lastName)
+    await _fillIfEmpty(page, "input[name='Email']", email)
 
-    resume = zone.locator("input[name='JweHashResume']")
-    if await resume.count() and not await resume.input_value():
-        # Le champ fichier est envoyé tout seul à /uploadcv ; HelloWork renvoie
-        # un jeton dans JweHashResume une fois le CV accepté.
-        await zone.locator("input[name='upload']").set_input_files(cvPdf)
-        await page.wait_for_function(
-            "() => document.querySelector(\"#postuler input[name='JweHashResume']\")?.value", timeout=30_000
-        )
+    resume = f"{APPLY} input[name='JweHashResume']"
+    if await exists(page, resume) and not await page.evaluate("s => document.querySelector(s).value", resume):
+        await upload(page, f"{APPLY} input[name='upload']", cvPdf)
+        await waitFor(page, "s => !!document.querySelector(s)?.value", resume, 30)
 
     if letter:
-        if not await zone.locator("#cover-letter-collapse-funnel").is_checked():
-            await humanClick(session, page, f"{APPLY} label[for='cover-letter-collapse-funnel']")
-        await zone.locator("textarea[name='MotivationLetter']").fill(letter)
+        if not await exists(page, f"{APPLY} #cover-letter-collapse-funnel:checked"):
+            await session.human_click(page, f"{APPLY} label[for='cover-letter-collapse-funnel']")
+        await fill(page, f"{APPLY} textarea[name='MotivationLetter']", letter)
 
-    cgu = zone.locator("input[name='HasAcceptedCGU']")
-    if await cgu.count() and not await cgu.is_checked():
-        await cgu.check()
+    cgu = f"{APPLY} input[name='HasAcceptedCGU']"
+    if await exists(page, cgu):
+        await element_action(page, "check", cgu, [])
 
     shot = lambda suffix: screenshot.with_name(f"{screenshot.stem}-{suffix}.png")  # noqa: E731
     clicked = 0  # étapes soumises : dès la première, une erreur ne doit plus donner "failed"
     try:
         for step in range(1, maxSteps + 1):
             # Chaque étape a son bouton (« Continuer », « Postuler », « Envoyer ma candidature »).
-            submitSelector = f"{APPLY} button[type=submit]:visible >> nth=0"
-            submit = page.locator(submitSelector)
-            if not await submit.count():
-                break  # plus de formulaire : envoyé, ou page inattendue ; la vérification tranche
-            school = await _answerQuestions(page, submit, answers)
-            if school:
-                await page.screenshot(path=screenshot, full_page=True)
-                return ApplyResult("rejected", f"annonce d'école : « {school} »")
-            missing = await _blockingFields(submit)
-            if missing:
-                await page.screenshot(path=screenshot, full_page=True)
-                return ApplyResult("needs_review", f"étape {step} : champs obligatoires vides {missing}")
-            await page.screenshot(path=shot(f"etape{step}-avant"), full_page=True)
-            await humanClick(session, page, submitSelector)
-            clicked = step
-            await _settle(page)
-            await page.screenshot(path=shot(f"etape{step}-apres"), full_page=True)
+            selector = f"{APPLY} button[type=submit]"
+            async with visibleElements(page, selector) as buttons:
+                if not buttons:
+                    break
+                submit = buttons[0]
+                school = await _answerQuestions(page, submit, answers)
+                if school:
+                    await capture(page, screenshot)
+                    return ApplyResult("rejected", f"annonce d'école : « {school} »")
+                missing = await _blockingFields(submit)
+                if missing:
+                    await capture(page, screenshot)
+                    return ApplyResult("needs_review", f"étape {step} : champs obligatoires vides {missing}")
+                await capture(page, shot(f"etape{step}-avant"))
+                if not await submit.call("function () {return this.isConnected && !this.disabled}"):
+                    return ApplyResult("needs_review", "bouton de candidature indisponible")
+                clicked = step
+                await human_click(submit, description=selector, timeout_s=15)
+            await settleForm(page)
+            await capture(page, shot(f"etape{step}-apres"))
             # Page entière : après l'envoi, HelloWork quitte la fiche et la zone n'existe plus.
-            if OTP_STEP.search(await page.inner_text("body")):
-                screenshot.with_suffix(".html").write_text(await zone.inner_html(), encoding="utf-8")
+            if OTP_STEP.search(await page.evaluate("document.body.innerText")):
+                screenshot.with_suffix(".html").write_text(
+                    await page.evaluate("document.querySelector('#postuler')?.innerHTML || ''"),
+                    encoding="utf-8",
+                )
                 code = await otp() if otp else None
                 if not code:
-                    await page.screenshot(path=screenshot, full_page=True)
+                    await capture(page, screenshot)
                     return ApplyResult("needs_review", "code de validation HelloWork demandé, non saisi")
-                await _enterCode(page, zone, code)
-                await page.screenshot(path=shot(f"etape{step}-code"), full_page=True)
-                if OTP_STEP.search(await page.inner_text("body")):
+                await _enterCode(page, code)
+                await capture(page, shot(f"etape{step}-code"))
+                if OTP_STEP.search(await page.evaluate("document.body.innerText")):
                     return ApplyResult("needs_review", "code de validation refusé ou expiré")
-        await page.screenshot(path=screenshot, full_page=True)
+        await capture(page, screenshot)
         for attempt in range(2):
             if attempt:
-                await page.wait_for_timeout(LIST_DELAY_MS)
+                await asyncio.sleep(LIST_DELAY_MS / 1000)
             if isListed(await myApplications(page), title, company):
                 return ApplyResult("applied", f"vérifiée dans « Mes candidatures » après {clicked} étape(s)")
     except Exception as exc:
@@ -330,9 +352,9 @@ async def check(page: Page, query: str, location: str, contracts: tuple[str, ...
     Lit une page de résultats, puis la première fiche à candidature HelloWork
     parmi les 5 premières, et ouvre son formulaire sans le soumettre.
     """
-    await page.goto(searchUrl(query, location, contracts, 1), wait_until="domcontentloaded")
+    await navigate(page, searchUrl(query, location, contracts, 1))
     await dismissCookies(page)
-    ids = parseSearch(await page.content())
+    ids = parseSearch(await page.evaluate("document.documentElement.outerHTML"))
     if not ids:
         return ["recherche : aucune offre trouvée (data-id-storage-item-id)"]
     problems = []
@@ -343,23 +365,11 @@ async def check(page: Page, query: str, location: str, contracts: tuple[str, ...
             continue
         if not offer.onSite:
             continue
-        zone = page.locator(APPLY)
         try:
-            await page.click("[data-cy='applyButtonHeader'] >> nth=0", timeout=15_000)
-            await zone.locator("[data-cy='submitButton']").wait_for(state="attached", timeout=15_000)
-        except PlaywrightTimeout:
+            await openApplication(page)
+        except TimeoutError:
             return [*problems, f"fiche {offerId} : formulaire introuvable ({APPLY} [data-cy='submitButton'])"]
-        if not await zone.locator("textarea[name='MotivationLetter']").count():
+        if not await exists(page, f"{APPLY} textarea[name='MotivationLetter']"):
             problems.append(f"fiche {offerId} : champ du message absent (textarea[name='MotivationLetter'])")
         return problems
     return [*problems, f"aucune candidature sur HelloWork parmi les offres {', '.join(ids[:5])}"]
-
-
-async def _settle(page: Page) -> None:
-    """Les étapes arrivent par Turbo (fetch) : laisser la requête partir, puis attendre
-    le calme réseau, que les traqueurs peuvent empêcher."""
-    await page.wait_for_timeout(2_000)
-    try:
-        await page.wait_for_load_state("networkidle", timeout=15_000)
-    except PlaywrightTimeout:
-        pass

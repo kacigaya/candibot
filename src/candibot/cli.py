@@ -22,9 +22,10 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-from webskrap import SessionConfig, WebSkrapClient, WebSkrapSession
+from webskrap import ErrorCode, SessionConfig, WebSkrapClient, WebSkrapError, WebSkrapSession
 
 from candibot import application, dashboard, hellowork, labonnealternance, llm, mailer
+from candibot.browser import SOLVE_CLOUDFLARE, navigate
 from candibot.config import Config, load
 from candibot.store import EXCLUDED_REASON, OUTCOMES, Store
 
@@ -48,6 +49,8 @@ async def collect(page, cfg: Config, store: Store) -> int:
                 page, query, cfg.search.location, cfg.search.contracts, cfg.search.pages
             )
         except Exception as exc:  # noqa: BLE001
+            if isinstance(exc, WebSkrapError) and exc.code == ErrorCode.BLOCKED:
+                raise
             errors += 1
             log(f"« {query} » : recherche impossible ({str(exc).splitlines()[0]})")
             if errors >= MAX_CONSECUTIVE_ERRORS:
@@ -61,6 +64,8 @@ async def collect(page, cfg: Config, store: Store) -> int:
             try:
                 offer = await hellowork.fetchOffer(page, offerId)
             except Exception as exc:  # noqa: BLE001
+                if isinstance(exc, WebSkrapError) and exc.code == ErrorCode.BLOCKED:
+                    raise
                 errors += 1
                 log(f"  {offerId} : fiche inaccessible ({str(exc).splitlines()[0]})")
                 if errors >= MAX_CONSECUTIVE_ERRORS:
@@ -288,16 +293,12 @@ def notify(cfg: Config, row, status: str, detail: str) -> None:
 
 def browserConfig(cfg: Config) -> SessionConfig:
     return SessionConfig(
-        driver="patchright",
-        channel="chromium",  # le canal "chrome" n'existe pas sur Linux ARM64
+        solve_cloudflare=SOLVE_CLOUDFLARE,
+        channel="chromium",
         headless=True,
         # Profil persistant : cookies et compte HelloWork conservés d'un passage à l'autre.
         user_data_dir=cfg.dataDir / "browser",
     )
-
-
-async def openPage(session: WebSkrapSession):
-    return session.context.pages[0] if session.context.pages else await session.context.new_page()
 
 
 async def check(cfg: Config) -> bool:
@@ -305,7 +306,8 @@ async def check(cfg: Config) -> bool:
     de La bonne alternance. Vrai si tout est trouvé."""
     problems: list[str] = []
     async with WebSkrapClient(default_config=browserConfig(cfg)) as client:
-        page = await openPage(await client.session("hellowork"))
+        session = await client.session("hellowork")
+        page = await session.new_page()
         if "hellowork" in cfg.search.sites:
             problems += await application.check(
                 page, cfg.search.queries[0], cfg.search.location, cfg.search.contracts
@@ -335,10 +337,10 @@ async def run(cfg: Config, send: bool, waitCode: bool = False) -> None:
         async with WebSkrapClient(default_config=browserConfig(cfg)) as client:
             # Un seul profil navigateur pour les deux sites : cookies et historique d'envoi conservés.
             session = await client.session("hellowork")
-            page = await openPage(session)
+            page = await session.new_page()
             found = 0
             if "hellowork" in cfg.search.sites:
-                await page.goto(hellowork.BASE + "/fr-fr/", wait_until="domcontentloaded")
+                await navigate(page, hellowork.BASE + "/fr-fr/")
                 await hellowork.dismissCookies(page)
                 found += await collect(page, cfg, store)
             if labonnealternance.SITE in cfg.search.sites:
@@ -357,6 +359,9 @@ async def run(cfg: Config, send: bool, waitCode: bool = False) -> None:
             mailer.send(cfg.mail, f"candibot : {applied} candidature(s) envoyée(s)", body, key)
             log(f"récapitulatif envoyé à {cfg.mail.to}")
         problem = runProblem(found, store.since(started), send)
+    except WebSkrapError as exc:
+        problem = str(exc)
+        raise
     finally:
         alert(cfg, store, started, problem)
         try:
@@ -498,5 +503,7 @@ def main() -> None:
         if args.command == "check":
             sys.exit(0 if asyncio.run(check(cfg)) else 1)
         asyncio.run(run(cfg, args.send, args.waitCode))
+    except WebSkrapError as exc:
+        raise SystemExit(f"WebSkrap : {exc}") from exc
     except KeyboardInterrupt:
         sys.exit(130)

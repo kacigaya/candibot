@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://www.python.org/"><img alt="Python 3.12 ou plus récent" src="https://shieldcn.dev/badge/Python-3.12%2B-3776ab.svg?variant=secondary&amp;logo=python"></a>
   <a href="https://docs.astral.sh/uv/"><img alt="uv" src="https://shieldcn.dev/badge/uv-gestionnaire%20de%20paquets-de5fe9.svg?variant=secondary&amp;logo=uv"></a>
-  <a href="https://github.com/kacigaya/webskrap"><img alt="Navigateur WebSkrap" src="https://shieldcn.dev/badge/WebSkrap-Patchright-2ead33.svg?variant=secondary&amp;logo=playwright"></a>
+  <a href="https://github.com/kacigaya/webskrap"><img alt="Navigateur WebSkrap" src="https://shieldcn.dev/badge/WebSkrap-4.5.0-2ead33.svg?variant=secondary"></a>
   <a href="https://opencode.ai/"><img alt="Modèles gratuits OpenCode" src="https://shieldcn.dev/badge/OpenCode-mod%C3%A8les%20gratuits-171717.svg?variant=secondary"></a>
   <img alt="Compatible Linux" src="https://shieldcn.dev/badge/Linux-compatible-171717.svg?variant=secondary&amp;logo=linux">
   <a href="https://github.com/kacigaya/candibot/blob/main/LICENSE"><img alt="Licence MIT" src="https://shieldcn.dev/github/license/kacigaya/candibot.svg?variant=secondary"></a>
@@ -34,7 +34,7 @@
 - Tourne une fois par jour avec un timer systemd
 
 > [!IMPORTANT]
-> HelloWork interdit probablement l'automatisation dans ses CGU. Votre compte candidat peut être suspendu. candibot limite son rythme (`max_applications`, `pause_seconds`), mais ne contourne aucun captcha ni blocage.
+> HelloWork interdit probablement l'automatisation dans ses CGU. Votre compte candidat peut être suspendu. WebSkrap peut cliquer sur la case Turnstile de Cloudflare (`solve_cloudflare=True`). Si le défi persiste, la recherche s’arrête.
 
 ## Installation
 
@@ -45,7 +45,7 @@
 | [uv](https://docs.astral.sh/uv/) | Python 3.12 et dépendances |
 | Un agent : [opencode](https://opencode.ai/) (défaut), [Claude Code](https://code.claude.com/) ou [Codex](https://github.com/openai/codex) | Notation et lettres. OpenCode utilise ses modèles gratuits `opencode/*`. Claude Code et Codex utilisent votre compte : connectez-vous une fois hors de candibot. |
 | [bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) | Bac à sable pour l'agent |
-| Chromium de Patchright | Navigateur. Lancer `uv run patchright install chromium` s'il manque. |
+| Chrome for Testing | Navigateur. Lancer `uv run webskrap install` s'il manque. |
 
 ### Mise en place
 
@@ -53,6 +53,7 @@
 git clone https://github.com/kacigaya/candibot.git
 cd candibot
 uv sync
+uv run webskrap install
 cp config.example.toml config.toml
 ```
 
@@ -247,7 +248,7 @@ Un passage échoue s'il ne trouve aucune offre dans les résultats, ou si, avec 
 
 ## Développement
 
-`tests/test_apply_browser.py` et `tests/test_apply_lba_browser.py` parcourent les formulaires de candidature dans Chromium, contre des pages HelloWork et La bonne alternance simulées, sans réseau. Il faut le Chromium de Patchright.
+`tests/test_apply_browser.py` et `tests/test_apply_lba_browser.py` parcourent les formulaires de candidature dans Chromium, contre des pages HelloWork et La bonne alternance simulées, sans réseau. Ces tests nécessitent Chrome for Testing.
 
 Le nommage suit une convention propre au projet (camelCase), vérifiée par `tests/test_naming.py`. Voir [CONTRIBUTING.md](CONTRIBUTING.md).
 
