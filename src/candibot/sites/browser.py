@@ -65,11 +65,24 @@ def visibleElements(page: CDPPage, selector: str):
     )
 
 
+async def clickUncovered(click, *args, attempts: int = 3, **kwargs):
+    """Relance un clic que WebSkrap dit recouvert. Le 21/12/2026, sur HelloWork et Indeed, le test de recouvrement
+    échouait par intermittence sans calque visible (la page bouge pendant le geste). Un vrai calque, lui,
+    reste en place : le dernier essai échoue et rien n'est envoyé."""
+    for attempt in range(1, attempts + 1):
+        try:
+            return await click(*args, **kwargs)
+        except WebSkrapError as exc:
+            if "covers the click point" not in str(exc) or attempt == attempts:
+                raise
+            await asyncio.sleep(1)
+
+
 async def clickVisible(page: CDPPage, selector: str) -> bool:
     async with visibleElements(page, selector) as elements:
         if not elements:
             return False
-        await human_click(elements[0], description=selector, timeout_s=15)
+        await clickUncovered(human_click, elements[0], description=selector, timeout_s=15)
         return True
 
 

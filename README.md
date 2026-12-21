@@ -5,7 +5,7 @@
 <h1 align="center">candibot</h1>
 
 <p align="center">
-  <strong>Bot de candidature pour HelloWork et La bonne alternance : CDI, CDD, intérim, stage, alternance…</strong><br>
+  <strong>Bot de candidature pour HelloWork, Indeed et La bonne alternance : CDI, CDD, intérim, stage, alternance…</strong><br>
   <em>Trouve les offres du type de contrat choisi, les note par rapport à votre CV, rédige un message pour chaque recruteur et peut envoyer la candidature à votre place.</em>
 </p>
 
@@ -20,11 +20,11 @@
 
 ## Fonctionnalités
 
-- Cherche les offres sur les sites choisis (`search.sites`) : HelloWork pour chacune de vos requêtes, filtrées sur les types de contrat choisis (`search.contracts`), et La bonne alternance par son API publique
+- Cherche les offres sur les sites choisis (`search.sites`) : HelloWork pour chacune de vos requêtes, filtrées sur les types de contrat choisis (`search.contracts`), Indeed pour les mêmes requêtes, et La bonne alternance par son API publique
 - Écarte les offres des écoles, CFA et organismes de formation qui recrutent pour leur propre cursus, avant tout appel au modèle
 - Note chaque offre sur 10 par rapport à votre CV avec l'agent de votre choix (`llm.agent`) : un modèle gratuit d'OpenCode, Claude Code ou Codex, isolé dans bubblewrap
 - Rédige un message de 120 à 200 mots au recruteur, à partir des seuls faits de votre CV
-- Remplit et envoie le formulaire HelloWork étape par étape, avec des mouvements de souris humains, ou le formulaire « Candidature simplifiée » de La bonne alternance (seulement avec `--send`)
+- Remplit et envoie le formulaire HelloWork étape par étape, avec des mouvements de souris humains, le formulaire « Postuler sur Indeed », ou le formulaire « Candidature simplifiée » de La bonne alternance (seulement avec `--send`)
 - Consulte la page « Mes candidatures » avant et après chaque envoi, pour ne jamais postuler deux fois
 - Répond aux questions courantes des recruteurs : civilité, disponibilité, salaire et téléphone
 - Envoie par email une confirmation par candidature et un récapitulatif du passage, via [AgentMail](https://docs.agentmail.to)
@@ -91,7 +91,8 @@ uv run candibot run
 | `retry ID…` | Remet des offres `failed` ou `needs_review` dans la file d'envoi (`drafted`, ou `new` sans lettre) |
 | `dashboard` | Écrit un tableau de bord HTML dans `data/dashboard.html` : chiffres clés, envois et offres par jour, notes, offres à vérifier, à relancer ou à faire à la main, réponses et résultats par requête. Option `--out` pour un autre fichier. |
 | `outcome ID RÉPONSE` | Note la réponse du recruteur à une candidature envoyée : `relancee`, `entretien`, `refus` ou `acceptee` |
-| `check` | Vérifie les sites choisis. HelloWork : lit une recherche et une fiche, ouvre le formulaire sans le soumettre. La bonne alternance : lance une recherche par l'API, puis ouvre un formulaire sans le soumettre. Code de sortie 1 en cas de problème. |
+| `login` | Connecte le compte Indeed du profil navigateur : attend le code reçu par email dans `data/otp.txt` pendant 15 minutes au plus |
+| `check` | Vérifie les sites choisis. HelloWork : lit une recherche et une fiche, ouvre le formulaire sans le soumettre. Indeed : vérifie le compte connecté, lit une recherche et une fiche. La bonne alternance : lance une recherche par l'API, puis ouvre un formulaire sans le soumettre. Code de sortie 1 en cas de problème. |
 
 ### Tableau de bord
 
@@ -123,6 +124,21 @@ Une candidature envoyée depuis 14 jours ou plus, sans réponse notée, apparaî
 Une clé « production » suffit : la recherche ne demande aucune habilitation. N'utilisez pas de clé « sandbox » : elle renvoie des offres de test.
 
 Les offres sans « Candidature simplifiée » passent en `external`. C'est aussi le cas des offres avec des questions du recruteur, car le formulaire exige une réponse à chacune. La bonne alternance transmet la candidature au recruteur par email, avec votre CV et votre message, et vous envoie un email de confirmation. La preuve d'envoi est le message « Votre candidature a bien été envoyée » du site. Le site garde la date d'envoi dans le profil navigateur `data/browser/` : candibot ne renvoie pas une offre déjà envoyée depuis ce profil. Le site limite aussi le nombre de candidatures par jour et par offre.
+
+### Indeed
+
+candibot cherche les offres sur [Indeed](https://fr.indeed.com/) avec les requêtes et le lieu de `search`. Il envoie les candidatures « Postuler sur Indeed » avec le compte Indeed du profil navigateur. Les fiches et l'envoi demandent ce compte connecté.
+
+1. Dans `config.toml`, ajoutez `"indeed"` à `search.sites`.
+2. Lancez `uv run candibot login`. Indeed envoie un code à l'adresse `candidate.email`.
+3. Écrivez ce code dans `data/otp.txt`.
+4. Lancez `uv run candibot check`.
+
+Indeed a son propre navigateur et son propre profil, `data/browser-indeed/`. Cloudflare bloque souvent Indeed depuis l'IP d'un serveur. Pour l'éviter, mettez des proxys résidentiels dans `.env`, sur une ligne `PROXIES=http://utilisateur:motdepasse@hôte:port,…`. Chaque passage en tire un au hasard, pour Indeed seulement. HelloWork garde la connexion de l'hôte (ou Gluetun).
+
+Le compte reste connecté grâce au profil `data/browser-indeed/`. Si la session expire, `run` saute Indeed et le signale dans le journal : relancez `candibot login`. Indeed utilise le CV déjà enregistré dans le compte, ou envoie `candidate.cv_pdf` s'il n'y en a pas. Les offres sans « Postuler sur Indeed » passent en `external`.
+
+Le formulaire avance d'étape en étape : coordonnées, lieu, CV, questions du recruteur, puis relecture. Une question obligatoire sans réponse connue (par exemple les années d'expérience) arrête l'offre en `needs_review`, sans envoi. La preuve d'envoi est la présence de l'offre dans « Mes emplois » (`myjobs.indeed.com/applied`), vérifiée avant et après l'envoi.
 
 ### Première candidature
 
@@ -197,7 +213,7 @@ Ce contrôle a lieu avant la notation et avant chaque envoi. Les doublons écart
 | `rejected` | Note inférieure à `min_score`, entreprise exclue ou annonce d'école |
 | `external` | Candidature uniquement sur le site du recruteur. Notée et accompagnée d'une lettre, à envoyer à la main. |
 | `drafted` | Lettre prête, en attente de `--send` |
-| `applied` | Candidature confirmée dans « Mes candidatures » (HelloWork) ou confirmée par le formulaire (La bonne alternance) |
+| `applied` | Candidature confirmée dans « Mes candidatures » (HelloWork), dans « Mes emplois » (Indeed) ou par le formulaire (La bonne alternance) |
 | `needs_review` | Envoi non confirmé. Vérifiez `data/shots/<id>.png` et votre espace HelloWork, ou vos emails de La bonne alternance, puis relancez avec `candibot retry <id>`. |
 | `failed` | Erreur technique avant tout envoi : rien n'est parti. `candibot retry <id>` la remet dans la file. |
 
@@ -254,7 +270,7 @@ Un passage échoue s'il ne trouve aucune offre dans les résultats, ou si, avec 
 
 ## Développement
 
-`tests/test_apply_browser.py` et `tests/test_apply_lba_browser.py` parcourent les formulaires de candidature dans Chromium, contre des pages HelloWork et La bonne alternance simulées, sans réseau. Ces tests nécessitent Chrome for Testing.
+`tests/test_apply_browser.py`, `tests/test_apply_indeed_browser.py` et `tests/test_apply_lba_browser.py` parcourent les formulaires de candidature dans Chromium, contre des pages HelloWork, Indeed et La bonne alternance simulées, sans réseau. Ces tests nécessitent Chrome for Testing.
 
 Le nommage suit une convention propre au projet (camelCase), vérifiée par `tests/test_naming.py`. Voir [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -270,12 +286,15 @@ uv run ruff format --check .
 
 - Les sélecteurs HelloWork ont été vérifiés le 22/10/2026. Lancez `uv run candibot check` pour les revérifier. Si le site change, corrigez-les dans [`src/candibot/sites/hellowork/offers.py`](src/candibot/sites/hellowork/offers.py) (recherche et fiches) ou [`src/candibot/sites/hellowork/application.py`](src/candibot/sites/hellowork/application.py) (formulaire).
 - Les sélecteurs de La bonne alternance ont été vérifiés le 05/11/2026, sur le site et dans son [code source](https://github.com/mission-apprentissage/labonnealternance). S'il change, corrigez-les dans [`src/candibot/sites/labonnealternance.py`](src/candibot/sites/labonnealternance.py).
+- Les sélecteurs Indeed ont été vérifiés le 21/12/2026. S'il change, corrigez-les dans [`src/candibot/sites/indeed/offers.py`](src/candibot/sites/indeed/offers.py) (recherche et fiches) ou [`src/candibot/sites/indeed/application.py`](src/candibot/sites/indeed/application.py) (formulaire et connexion).
+- Indeed est derrière Cloudflare, et l'accès depuis un serveur est intermittent. Un blocage saute Indeed pour ce passage, sans arrêter les autres sites.
+- Indeed : le filtre de contrat n'a pas de paramètre d'URL connu. La recherche n'est donc pas filtrée sur `search.contracts`, et la notation écarte les autres contrats. La lettre n'est pas jointe : Indeed la propose en document facultatif, que candibot n'ajoute pas encore.
 - Le contrôle des doublons compare le titre, l'entreprise et le lieu. Les deux sites n'écrivent pas le lieu de la même façon : une offre publiée sur les deux sites peut recevoir deux candidatures. Si vous choisissez les deux sites, relisez les lettres avec `candibot review`.
 - « Mes candidatures » n'affiche pas l'identifiant de l'offre. La correspondance se fait donc sur le titre et l'entreprise d'une même carte. Seule la première page (les plus récentes) est lue.
 
 ## Avertissement
 
-Ce projet est fourni à des fins éducatives. L'envoi automatique de candidatures peut enfreindre les CGU de HelloWork. Vous êtes responsable de son usage et de chaque candidature envoyée en votre nom.
+Ce projet est fourni à des fins éducatives. L'envoi automatique de candidatures peut enfreindre les CGU de HelloWork et d'Indeed. Vous êtes responsable de son usage et de chaque candidature envoyée en votre nom.
 
 ## Licence
 

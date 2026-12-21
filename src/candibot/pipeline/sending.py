@@ -13,14 +13,16 @@ from candibot.core.store import Store
 from candibot.reports import mailer
 from candibot.sites import labonnealternance
 from candibot.sites.hellowork import application
+from candibot.sites.indeed import application as indeedApplication
+from candibot.sites.indeed.offers import SITE as INDEED
 
 
-def codeWaiter(path: Path, timeoutS: int = 900):
-    """Fournisseur de code HelloWork : attend que les 6 chiffres soient écrits dans `path`."""
+def codeWaiter(path: Path, timeoutS: int = 900, site: str = "HelloWork"):
+    """Fournisseur de code de connexion (HelloWork, Indeed) : attend que les 6 chiffres soient écrits dans `path`."""
 
     async def wait() -> str | None:
         path.unlink(missing_ok=True)  # jamais un vieux code d'une tentative précédente
-        log(f"HelloWork demande le code envoyé par email : écrire les 6 chiffres dans {path}")
+        log(f"{site} demande le code envoyé par email : écrire les 6 chiffres dans {path}")
         for _ in range(timeoutS // 3):
             if path.is_file():
                 code = path.read_text(encoding="utf-8").strip()
@@ -34,8 +36,12 @@ def codeWaiter(path: Path, timeoutS: int = 900):
     return wait
 
 
-async def sendApplications(session: WebSkrapSession, page, cfg: Config, store: Store, otp=None) -> None:
-    """Envoie les lettres prêtes des sites choisis."""
+async def sendApplications(
+    session: WebSkrapSession, page, cfg: Config, store: Store, otp=None, indeed=None
+) -> None:
+    """Envoie les lettres prêtes des sites choisis. `indeed` : (session, page) du navigateur d'Indeed,
+    sinon celui des autres sites."""
+    indeedSession, indeedTab = indeed or (session, page)
     # Pas de LIMIT ici : les doublons écartés ne doivent pas consommer la limite d'envois.
     rows = [r for r in store.byStatus("drafted") if r["site"] in cfg.search.sites]
     shots = cfg.dataDir / "shots"
@@ -70,6 +76,19 @@ async def sendApplications(session: WebSkrapSession, page, cfg: Config, store: S
                     cvPdf=c.cvPdf,
                     letter=row["letter"],
                     screenshot=shots / f"{row['id']}.png",
+                )
+            elif row["site"] == INDEED:
+                result = await indeedApplication.apply(
+                    indeedSession,
+                    indeedTab,
+                    row["id"],
+                    firstName=c.firstName,
+                    lastName=c.lastName,
+                    phone=cfg.answers.phone,
+                    cvPdf=c.cvPdf,
+                    letter=row["letter"],
+                    screenshot=shots / f"{row['id']}.png",
+                    answers=cfg.answers,
                 )
             else:
                 result = await application.apply(

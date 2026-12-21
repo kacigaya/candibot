@@ -4,11 +4,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from candibot.sites.hellowork.offers import CONTRACTS
-from candibot.sites.hellowork.questions import Answers
 from candibot.sites.labonnealternance import ROME
+from candibot.sites.questions import Answers
 
 # Sites de recherche acceptés dans `search.sites` -> nom affiché.
-SITES = {"hellowork": "HelloWork", "labonnealternance": "La bonne alternance"}
+SITES = {"hellowork": "HelloWork", "indeed": "Indeed", "labonnealternance": "La bonne alternance"}
 
 # Agents acceptés dans `llm.agent` (clés de `llm.AGENTS`) -> modèles par défaut.
 # Liste vide : modèle par défaut de l'agent.

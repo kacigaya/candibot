@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 from browser_fixture import simulatedBrowser
 
 from candibot.sites.hellowork import application, offers
-from candibot.sites.hellowork.questions import Answers
+from candibot.sites.questions import Answers
 
 TITLE, COMPANY = "Chargé de Communication H/F", "ACME"
 ANSWERS = Answers("Madame", "immédiate", 1867.02, "100 % du SMIC", "06 12 34 56 78")
@@ -169,6 +169,48 @@ def testCheckReportsBrokenPages():
     assert len(problems) == 1 and "formulaire introuvable" in problems[0]
 
 
+def testApplyHidesFloatingCoachPanel(tmp_path):
+    coach = """<div data-update-turbo-src-turbo-frame-id-value="coach-panel-frame" hidden
+      style="position:fixed;inset:0;z-index:40;background:white">Analyser mon CV</div>"""
+    offer = OFFER.replace("{extra}", "").replace(
+        '<a data-cy="applyButtonHeader" href="#postuler">',
+        '<a data-cy="applyButtonHeader" href="#postuler" onclick="setTimeout(() => coach.hidden = false)">',
+    )
+    result, posts = runApply(
+        tmp_path, offerHtml=offer.replace("</body>", coach.replace("<div ", '<div id="coach" ') + "</body>")
+    )
+    assert result.status == "applied", result.detail
+    assert "HasAcceptedCGU=on" in posts[0]
+
+
+def testApplyRetriesAClickBrieflyCovered(tmp_path):
+    overlay = '<div id="flash" hidden style="position:fixed;inset:0;z-index:50"></div>'
+    offer = OFFER.replace("{extra}", "").replace(
+        '<a data-cy="applyButtonHeader" href="#postuler">',
+        '<a data-cy="applyButtonHeader" href="#postuler"'
+        ' onclick="setTimeout(() => flash.hidden = false); setTimeout(() => flash.hidden = true, 1500)">',
+    )
+    result, posts = runApply(tmp_path, offerHtml=offer.replace("</body>", overlay + "</body>"))
+    assert result.status == "applied", result.detail
+    assert "HasAcceptedCGU=on" in posts[0]
+
+
+def testApplyCapturesTheBlockingOverlayBeforeSending(tmp_path):
+    import pytest
+    from webskrap import WebSkrapError
+
+    overlay = '<div id="modal" hidden style="position:fixed;inset:0;z-index:50;background:white">Pop-up</div>'
+    offer = OFFER.replace("{extra}", "").replace(
+        '<a data-cy="applyButtonHeader" href="#postuler">',
+        '<a data-cy="applyButtonHeader" href="#postuler" onclick="setTimeout(() => modal.hidden = false)">',
+    )
+    # Le faux serveur tourne dans un TaskGroup : l'erreur peut arriver dans un ExceptionGroup.
+    with pytest.raises((WebSkrapError, ExceptionGroup)) as error:
+        runApply(tmp_path, offerHtml=offer.replace("</body>", overlay + "</body>"))
+    assert "covers the click point" in repr(error.value)
+    assert (tmp_path / "1.png").is_file()
+
+
 def testOverlayPreventsApplyClick():
     import pytest
     from webskrap import WebSkrapError
@@ -206,5 +248,24 @@ def testBlockedSearchStopsCollection(monkeypatch):
             cfg = type("Config", (), {"search": search})()
             with pytest.raises(WebSkrapError, match="Cloudflare"):
                 await collection.collect(page, cfg, None)
+
+    asyncio.run(main())
+
+
+def testMyApplicationsDetectsLoginRedirect():
+    import pytest
+    from browser_fixture import Redirect
+
+    def handle(request):
+        if urlparse(request["url"]).path.endswith("/mes-candidatures.html"):
+            return Redirect(
+                "/fr-fr/candidat/connexion-inscription.html?ReturnUrl=%2Ffr-fr%2Fcandidat%2Fmes-candidatures.html"
+            )
+        return "<html><body>Se connecter</body></html>"
+
+    async def main():
+        async with simulatedBrowser(handle) as (_, page):
+            with pytest.raises(application.SessionExpired, match="connexion-inscription"):
+                await application.myApplications(page)
 
     asyncio.run(main())
