@@ -26,7 +26,7 @@ from pathlib import Path
 from webskrap import ErrorCode, SessionConfig, WebSkrapClient, WebSkrapError, WebSkrapSession
 
 from candibot import application, dashboard, hellowork, labonnealternance, llm, mailer
-from candibot.browser import SOLVE_CLOUDFLARE, navigate
+from candibot.browser import navigate
 from candibot.config import Config, load
 from candibot.store import EXCLUDED_REASON, OUTCOMES, Store
 
@@ -294,7 +294,7 @@ def notify(cfg: Config, row, status: str, detail: str) -> None:
 
 def browserConfig(cfg: Config) -> SessionConfig:
     return SessionConfig(
-        solve_cloudflare=SOLVE_CLOUDFLARE,
+        solve_cloudflare=True,
         channel="chromium",
         headless=True,
         virtual_display=True,
