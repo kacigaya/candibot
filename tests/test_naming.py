@@ -15,7 +15,6 @@ CONSTANT = re.compile(r"_?[A-Z][A-Z0-9_]*")
 # Noms imposés par du code externe.
 EXTERNAL = {
     "tmp_path",  # fixture pytest
-    "human_click",  # méthode de WebSkrapSession, imitée par les tests
 }
 
 
@@ -57,6 +56,6 @@ def offenders(path: Path) -> list[str]:
 
 
 def testNamesFollowProjectConvention():
-    files = sorted([*ROOT.glob("src/candibot/*.py"), *ROOT.glob("tests/*.py")])
+    files = sorted([*ROOT.glob("src/candibot/**/*.py"), *ROOT.glob("tests/*.py")])
     assert files
     assert [o for f in files for o in offenders(f)] == []

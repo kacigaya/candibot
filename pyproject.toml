@@ -9,11 +9,11 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
-    "webskrap>=2.6.0",
+    "webskrap==4.5.0",
 ]
 
 [project.scripts]
-candibot = "candibot.cli:main"
+candibot = "candibot.cli.main:main"
 
 [build-system]
 requires = ["uv_build>=0.12.5,<0.13.0"]

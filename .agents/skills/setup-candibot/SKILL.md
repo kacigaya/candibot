@@ -30,7 +30,7 @@ Pose les questions à l'utilisateur, puis écris `config.toml` à partir de `con
 2. **Prérequis.** Le bot tourne sous Linux seulement, car le bac à sable bubblewrap n'existe pas ailleurs. Sous Windows ou macOS, demande une machine Linux, une VM ou WSL 2, et arrête-toi là.
    1. Demande l'agent de notation : `opencode` (défaut, modèles gratuits), `claude` (Claude Code) ou `codex`. Vérifie `uv`, cet agent et `bwrap` avec `command -v`. Si un outil manque, dis-le et donne le lien ou la commande d'installation.
    2. Lance `uv sync`. Il installe Python 3.12 si besoin.
-   3. Lance `uv run patchright install chromium` si le Chromium de Patchright manque.
+   3. Lance `uv run webskrap install` si Chrome for Testing manque.
    4. Ne continue pas sans l'agent et `bwrap` : la notation en dépend. Pour `claude` ou `codex`, vérifie que l'utilisateur s'est connecté une fois (`~/.claude/.credentials.json` ou `~/.codex/auth.json`).
 
 3. **Config existante.** Si `config.toml` existe, lis-le d'abord.

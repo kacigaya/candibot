@@ -7,9 +7,12 @@ from datetime import UTC, datetime
 
 import pytest
 
-from candibot import application, dashboard, hellowork, llm, mailer
-from candibot.config import Search
-from candibot.store import EXCLUDED_REASON, Store
+from candibot.core.config import Search
+from candibot.core.store import EXCLUDED_REASON, Store
+from candibot.pipeline import llm
+from candibot.reports import dashboard, mailer
+from candibot.sites.common import ApplyResult
+from candibot.sites.hellowork import application, offers
 
 POSTING = {
     "@context": "https://schema.org",
@@ -33,11 +36,11 @@ def offerPage(posting: dict | None = POSTING, external: bool = False) -> str:
 
 def testParseSearchKeepsOrderAndDedupes():
     page = "".join(f'<li data-id-storage-item-id="{i}">' for i in ("3", "1", "3", "2"))
-    assert hellowork.parseSearch(page) == ["3", "1", "2"]
+    assert offers.parseSearch(page) == ["3", "1", "2"]
 
 
 def testParseOfferReadsJobposting():
-    offer = hellowork.parseOffer("42", offerPage())
+    offer = offers.parseOffer("42", offerPage())
     assert offer is not None
     assert offer.url == "https://www.hellowork.com/fr-fr/emplois/42.html"
     assert offer.company == "ACME & Co"
@@ -48,13 +51,13 @@ def testParseOfferReadsJobposting():
 
 def testPartnerSiteOffersAreExternalToo():
     page = offerPage().replace("Postuler<", "Postuler sur le site du partenaire<")
-    assert not hellowork.parseOffer("42", page).onSite
+    assert not offers.parseOffer("42", page).onSite
 
 
 def testParseOfferFlagsExternalAndMissingPosting():
-    external = hellowork.parseOffer("42", offerPage(external=True))
+    external = offers.parseOffer("42", offerPage(external=True))
     assert external is not None and not external.onSite
-    assert hellowork.parseOffer("42", offerPage(posting=None)) is None
+    assert offers.parseOffer("42", offerPage(posting=None)) is None
 
 
 def testParseOfferFallsBackToHtmlForAnonymousOffers():
@@ -63,7 +66,7 @@ def testParseOfferFallsBackToHtmlForAnonymousOffers():
         '<h1><span data-cy="jobTitle">Chargé de Communication H/F</span></h1>'
         "<h2>Les missions du poste</h2>\n   <p>Animer   les réseaux</p>\n\n\n\n<p>Postuler</p></body></html>"
     )
-    offer = hellowork.parseOffer("7", page)
+    offer = offers.parseOffer("7", page)
     assert offer is not None
     assert (offer.title, offer.company, offer.location) == (
         "Chargé de Communication H/F",
@@ -75,8 +78,8 @@ def testParseOfferFallsBackToHtmlForAnonymousOffers():
 
 def testStoreLifecycle(tmp_path):
     store = Store(tmp_path / "db.sqlite")
-    onSite = hellowork.parseOffer("1", offerPage())
-    external = hellowork.parseOffer("2", offerPage(external=True))
+    onSite = offers.parseOffer("1", offerPage())
+    external = offers.parseOffer("2", offerPage(external=True))
     store.add(onSite)
     store.add(onSite)  # un doublon ne remplace pas l'existant
     store.add(external)
@@ -93,7 +96,7 @@ def testStoreLifecycle(tmp_path):
 
 def testStoreRejectsLowScores(tmp_path):
     store = Store(tmp_path / "db.sqlite")
-    store.add(hellowork.parseOffer("1", offerPage()))
+    store.add(offers.parseOffer("1", offerPage()))
     store.scored("1", 4, "école", "", minScore=7)
     assert store.counts() == {"rejected": 1}
     store.close()
@@ -162,7 +165,7 @@ def testParseOutputRejectsAgentErrors(agent, stdout):
 
 
 def testAgentsMatchConfig():
-    from candibot import config
+    from candibot.core import config
 
     assert llm.AGENTS.keys() == config.AGENTS.keys()
 
@@ -187,8 +190,8 @@ def testSandboxHidesHomeAndKeepsOnlyNetwork():
 
 def testRenderGroupsByStatus(tmp_path):
     store = Store(tmp_path / "db.sqlite")
-    store.add(hellowork.parseOffer("1", offerPage()))
-    store.add(hellowork.parseOffer("2", offerPage(external=True)))
+    store.add(offers.parseOffer("1", offerPage()))
+    store.add(offers.parseOffer("2", offerPage(external=True)))
     store.scored("1", 9, "très proche du CV", "Bonjour,\nMaxime", minScore=7)
     body = mailer.render(store.since("2000-01-01"), sent=False)
     assert "simulation" in body
@@ -200,8 +203,8 @@ def testRenderGroupsByStatus(tmp_path):
 def testDashboardEscapesOfferTextAndSkipsExcludedScores(tmp_path):
     store = Store(tmp_path / "db.sqlite")
     # Le texte vient d'Internet : il ne doit jamais devenir du HTML actif.
-    store.add(dataclasses.replace(hellowork.parseOffer("1", offerPage()), title="<script>alert(1)</script>"))
-    store.add(hellowork.parseOffer("2", offerPage()))
+    store.add(dataclasses.replace(offers.parseOffer("1", offerPage()), title="<script>alert(1)</script>"))
+    store.add(offers.parseOffer("2", offerPage()))
     store.scored("1", 9, "bon profil", "Bonjour", minScore=7)
     store.setStatus("1", "applied")
     store.scored("2", 0, EXCLUDED_REASON, "", minScore=7)
@@ -226,7 +229,7 @@ def testExclusionIsCaseInsensitiveSubstring():
 
 def testRenderCountsExcludedOffersWithoutListingThem(tmp_path):
     store = Store(tmp_path / "db.sqlite")
-    store.add(hellowork.parseOffer("1", offerPage()))
+    store.add(offers.parseOffer("1", offerPage()))
     store.scored("1", 0, EXCLUDED_REASON, "", minScore=7)
     body = mailer.render(store.since("2000-01-01"), sent=False)
     assert "1 offre(s) d'organismes de formation exclus" in body and "Écartées" not in body
@@ -234,7 +237,7 @@ def testRenderCountsExcludedOffersWithoutListingThem(tmp_path):
 
 
 def testLoadEnvNeverOverridesExistingVariables(tmp_path, monkeypatch):
-    from candibot.config import loadEnv
+    from candibot.core.config import loadEnv
 
     (tmp_path / ".env").write_text("# commentaire\nA_KEY='secret'\nB_KEY=deja\n\n", encoding="utf-8")
     monkeypatch.delenv("A_KEY", raising=False)
@@ -253,7 +256,7 @@ class FakeResponse(io.BytesIO):
 
 
 def testSendPostsToAgentmailWithIdempotencyKey(monkeypatch):
-    from candibot.config import Mail
+    from candibot.core.config import Mail
 
     calls = []
 
@@ -278,7 +281,7 @@ def testSendPostsToAgentmailWithIdempotencyKey(monkeypatch):
 
 
 def testSendRefusesIncompleteConfig(monkeypatch):
-    from candibot.config import Mail
+    from candibot.core.config import Mail
 
     monkeypatch.delenv("AGENTMAIL_API_KEY", raising=False)
     with pytest.raises(RuntimeError, match="AGENTMAIL_API_KEY"):
@@ -287,7 +290,7 @@ def testSendRefusesIncompleteConfig(monkeypatch):
 
 def testConfirmationDistinguishesSentAndUnconfirmed(tmp_path):
     store = Store(tmp_path / "db.sqlite")
-    store.add(hellowork.parseOffer("1", offerPage()))
+    store.add(offers.parseOffer("1", offerPage()))
     store.scored("1", 9, "très proche du CV", "Bonjour,\nMaxime", minScore=7)
     row = store.byStatus("drafted")[0]
     subject, body = mailer.confirmation(row, "applied", "confirmée à l'étape 2")
@@ -301,7 +304,7 @@ def testConfirmationDistinguishesSentAndUnconfirmed(tmp_path):
 def testCodeWaiterReadsThenDeletesCodeFile(tmp_path, monkeypatch):
     import asyncio
 
-    from candibot import cli
+    from candibot.pipeline import sending
 
     path = tmp_path / "otp.txt"
     path.write_text("999999", encoding="utf-8")  # code périmé d'une tentative précédente
@@ -309,8 +312,8 @@ def testCodeWaiterReadsThenDeletesCodeFile(tmp_path, monkeypatch):
     async def fakeSleep(_):
         path.write_text(" 123456\n", encoding="utf-8")
 
-    monkeypatch.setattr(cli.asyncio, "sleep", fakeSleep)
-    assert asyncio.run(cli.codeWaiter(path, timeoutS=9)()) == "123456"
+    monkeypatch.setattr(sending.asyncio, "sleep", fakeSleep)
+    assert asyncio.run(sending.codeWaiter(path, timeoutS=9)()) == "123456"
     assert not path.exists()
 
 
@@ -353,7 +356,7 @@ def testIsListedToleratesCompanyNameVariants():
 
 def testClaimTakesADraftOnlyOnce(tmp_path):
     store = Store(tmp_path / "db.sqlite")
-    store.add(hellowork.parseOffer("1", offerPage()))
+    store.add(offers.parseOffer("1", offerPage()))
     store.scored("1", 9, "bon profil", "Bonjour", minScore=7)
     assert store.claim("1", "envoi en cours") == "needs_review"
     assert store.claim("1", "envoi en cours") is None  # un second passage ne la renvoie pas
@@ -364,7 +367,7 @@ def testClaimTakesADraftOnlyOnce(tmp_path):
 def testClaimRejectsACopyClaimedByAnotherRun(tmp_path):
     first, second = Store(tmp_path / "db.sqlite"), Store(tmp_path / "db.sqlite")
     for offerId in ("1", "2"):  # la même annonce sous deux identifiants
-        first.add(hellowork.parseOffer(offerId, offerPage()))
+        first.add(offers.parseOffer(offerId, offerPage()))
         first.scored(offerId, 9, "bon profil", "Bonjour", minScore=7)
     assert first.claim("1", "envoi en cours") == "needs_review"
     assert second.claim("2", "envoi en cours") == "rejected"  # autre connexion, autre passage
@@ -374,7 +377,7 @@ def testClaimRejectsACopyClaimedByAnotherRun(tmp_path):
 
 
 def answers():
-    from candibot.questions import Answers
+    from candibot.sites.hellowork.questions import Answers
 
     return Answers("Madame", "immédiate", 1867.02, "100 % du SMIC")
 
@@ -388,7 +391,7 @@ GMBA_SALARY += [("20000-25000", "20 000€ - 25 000€"), ("85000-100000", "sup�
 
 
 def testAnswersToGmbaQuestions():
-    from candibot.questions import answer
+    from candibot.sites.hellowork.questions import answer
 
     civ = [("", "Choisir une option"), ("1", "Madame"), ("2", "Monsieur")]
     dispo = [("", "Choisir"), ("AVAILABILITY_NOW", "immédiate"), ("AVAILABILITY_2WEEKS", "15 jours")]
@@ -398,7 +401,7 @@ def testAnswersToGmbaQuestions():
 
 
 def testSalaryRangesCanBeMonthlyAndFreeTextGetsSentence():
-    from candibot.questions import answer
+    from candibot.sites.hellowork.questions import answer
 
     monthly = [("", "—"), ("a", "Moins de 1 500 €"), ("b", "1 500 € - 2 000 €"), ("c", "Plus de 2 000 €")]
     assert answer("Prétentions salariales (brut mensuel)", monthly, answers()) == "b"
@@ -406,7 +409,7 @@ def testSalaryRangesCanBeMonthlyAndFreeTextGetsSentence():
 
 
 def testSchoolQuestionsAndUnknownQuestions():
-    from candibot.questions import SCHOOL, answer
+    from candibot.sites.hellowork.questions import SCHOOL, answer
 
     yesNo = [("", "Choisir ma réponse"), ("1", "Oui"), ("2", "Non")]
     assert answer("Souhaitez-vous rejoindre le CFA ITIS *", yesNo, answers()) == SCHOOL
@@ -419,7 +422,7 @@ def testSchoolQuestionsAndUnknownQuestions():
 
 
 def testPhoneAnswerComesFromConfigOnly():
-    from candibot.questions import Answers, answer
+    from candibot.sites.hellowork.questions import Answers, answer
 
     assert answer("Téléphone", None, Answers("", "", 0, "", "06 12 34 56 78")) == "06 12 34 56 78"
     assert answer("Téléphone", None, Answers("", "", 0, "")) is None
@@ -432,7 +435,7 @@ def testPhoneAnswerComesFromConfigOnly():
 def testSearchUrlRepeatsContractFilter():
     from urllib.parse import parse_qs, urlparse
 
-    url = hellowork.searchUrl("marketing", "Paris", ("CDI", "Intérim"), 2)
+    url = offers.searchUrl("marketing", "Paris", ("CDI", "Intérim"), 2)
     params = parse_qs(urlparse(url).query)
     assert params["c"] == ["CDI", "Travail_temp"]
     assert params["k"] == ["marketing"] and params["p"] == ["2"]
@@ -452,7 +455,7 @@ def writeConfig(tmp_path, contracts: str):
 
 
 def testConfigRequiresKnownContracts(tmp_path):
-    from candibot.config import load
+    from candibot.core.config import load
 
     assert load(writeConfig(tmp_path, 'contracts = ["CDI", "CDD"]')).search.contracts == ("CDI", "CDD")
     for bad in ("", "contracts = []", 'contracts = ["CDI", "Temps plein"]'):
@@ -461,7 +464,7 @@ def testConfigRequiresKnownContracts(tmp_path):
 
 
 def testConfigPicksAgent(tmp_path):
-    from candibot.config import load
+    from candibot.core.config import load
 
     cfg = load(writeConfig(tmp_path, 'contracts = ["CDI"]'))
     assert (cfg.agent, cfg.models) == ("opencode", ["opencode/big-pickle"])
@@ -474,7 +477,7 @@ def testConfigPicksAgent(tmp_path):
 def testPromptStatesSearchAndContracts():
     from pathlib import Path
 
-    from candibot.config import Candidate
+    from candibot.core.config import Candidate
 
     candidate = Candidate("A", "B", "a@example.com", Path("cv.pdf"), "CV", "", "")
     search = Search(["data analyst"], "Lyon", ("CDI", "CDD"), 1, 7, 1, 1, (0, 0), ())
@@ -483,7 +486,7 @@ def testPromptStatesSearchAndContracts():
 
 
 def testRunProblemFlagsEmptySearchAndUnconfirmedSends():
-    from candibot.cli import runProblem
+    from candibot.pipeline.runner import runProblem
 
     assert runProblem(0, [], send=False) == "aucune offre trouvée dans les résultats de recherche"
     assert runProblem(30, [{"status": "drafted"}], send=False) is None
@@ -496,37 +499,37 @@ def testRunProblemFlagsEmptySearchAndUnconfirmedSends():
 def testAlertMailsOncePerFailedStreak(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
-    from candibot import cli
-    from candibot.config import Mail
+    from candibot.core.config import Mail
+    from candibot.pipeline import runner
 
     sent = []
-    monkeypatch.setattr(cli.mailer, "send", lambda mail, subject, body, key: sent.append((subject, key)))
+    monkeypatch.setattr(runner.mailer, "send", lambda mail, subject, body, key: sent.append((subject, key)))
     cfg = SimpleNamespace(mail=Mail(inbox="bot@agentmail.to", to="moi@example.com"))
     store = Store(tmp_path / "db.sqlite")
-    cli.alert(cfg, store, "2026-10-01T07:30:00+00:00", None)
+    runner.alert(cfg, store, "2026-10-01T07:30:00+00:00", None)
     for day in range(2, 7):
-        cli.alert(cfg, store, f"2026-10-0{day}T07:30:00+00:00", "aucune offre trouvée")
+        runner.alert(cfg, store, f"2026-10-0{day}T07:30:00+00:00", "aucune offre trouvée")
     assert store.failedStreak() == 5
     assert sent == [("candibot : 3 passages en échec", "alert-2026-10-04T07:30:00+00:00")]
-    cli.alert(cfg, store, "2026-10-07T07:30:00+00:00", None)
+    runner.alert(cfg, store, "2026-10-07T07:30:00+00:00", None)
     assert store.failedStreak() == 0
     store.close()
 
 
 def testReviewKeepsEditsAndRejectsLetters(tmp_path, capsys):
-    from candibot import cli
+    from candibot.cli import commands
 
     store = Store(tmp_path / "db.sqlite")
     for offerId, score in (("1", 10), ("2", 9), ("3", 8), ("4", 7)):  # relues par note décroissante
-        store.add(hellowork.parseOffer(offerId, offerPage()))
+        store.add(offers.parseOffer(offerId, offerPage()))
         store.scored(offerId, score, "proche du CV", f"Lettre {offerId}", minScore=7)
     # 1 : modifiée après un premier essai vide ; 2 : refusée ; 3 : gardée ; 4 : jamais vue (quitter).
     answers = iter(["m", "m", "x", "r", "g", "q"])
     edits = iter(["", "Lettre 1 corrigée"])
-    cli.review(store, ask=lambda _: next(answers), edit=lambda _: next(edits))
+    commands.review(store, ask=lambda _: next(answers), edit=lambda _: next(edits))
     rows = {r["id"]: r for r in store.db.execute("SELECT * FROM offers")}
     assert rows["1"]["status"] == "drafted" and rows["1"]["letter"] == "Lettre 1 corrigée"
-    assert rows["2"]["status"] == "rejected" and rows["2"]["detail"] == cli.REVIEW_REJECTED
+    assert rows["2"]["status"] == "rejected" and rows["2"]["detail"] == commands.REVIEW_REJECTED
     assert rows["3"]["letter"] == "Lettre 3" and rows["4"]["status"] == "drafted"
     assert "modification ignorée" in capsys.readouterr().out
     store.close()
@@ -535,7 +538,7 @@ def testReviewKeepsEditsAndRejectsLetters(tmp_path, capsys):
 def testEditTextUsesEditorFromEnvironment(monkeypatch):
     from pathlib import Path
 
-    from candibot import cli
+    from candibot.cli import commands
 
     calls = []
 
@@ -544,26 +547,26 @@ def testEditTextUsesEditorFromEnvironment(monkeypatch):
         Path(cmd[1]).write_text(Path(cmd[1]).read_text(encoding="utf-8") + " modifié\n", encoding="utf-8")
 
     monkeypatch.setenv("EDITOR", "vim")
-    monkeypatch.setattr(cli.subprocess, "run", fakeRun)
-    assert cli.editText("Bonjour") == "Bonjour modifié"
+    monkeypatch.setattr(commands.subprocess, "run", fakeRun)
+    assert commands.editText("Bonjour") == "Bonjour modifié"
     assert calls == ["vim"]
 
 
 def testDuplicateOfMatchesSameTitleCompanyAndPlace(tmp_path):
     store = Store(tmp_path / "db.sqlite")
     for offerId in ("1", "2", "3"):
-        store.add(hellowork.parseOffer(offerId, offerPage()))
+        store.add(offers.parseOffer(offerId, offerPage()))
     store.setStatus("1", "applied")
     store.setStatus("3", "rejected")
     assert store.duplicateOf("2", ("applied", "needs_review")) == "1"
     assert store.duplicateOf("1", ("applied", "needs_review")) is None  # jamais soi-même
     assert store.duplicateOf("2", ("drafted",)) is None
-    other = dataclasses.replace(hellowork.parseOffer("4", offerPage()), location="Lyon 69001")
+    other = dataclasses.replace(offers.parseOffer("4", offerPage()), location="Lyon 69001")
     store.add(other)
     assert store.duplicateOf("4", ("applied",)) is None
     # Même intitulé au même endroit, mais un autre poste : le texte les départage.
     distinct = dataclasses.replace(
-        hellowork.parseOffer("5", offerPage()), description="Poste en entrepôt, horaires de nuit."
+        offers.parseOffer("5", offerPage()), description="Poste en entrepôt, horaires de nuit."
     )
     store.add(distinct)
     assert store.duplicateOf("5", ("applied",)) is None
@@ -573,31 +576,31 @@ def testDuplicateOfMatchesSameTitleCompanyAndPlace(tmp_path):
 def testSendSkipsCopiesOfAnOfferAlreadySent(tmp_path, monkeypatch):
     import asyncio
 
-    from candibot import cli
+    from candibot.pipeline import sending
 
     store = Store(tmp_path / "db.sqlite")
     for offerId in ("1", "2"):
-        store.add(hellowork.parseOffer(offerId, offerPage()))
+        store.add(offers.parseOffer(offerId, offerPage()))
         store.scored(offerId, 9, "bon profil", "Bonjour", minScore=7)
     sent = []
 
     async def fakeApply(session, page, url, **kwargs):
         sent.append(url)
-        return application.ApplyResult("applied", "vérifiée")
+        return ApplyResult("applied", "vérifiée")
 
-    monkeypatch.setattr(cli.application, "apply", fakeApply)
-    monkeypatch.setattr(cli, "notify", lambda *args: None)
+    monkeypatch.setattr(sending.application, "apply", fakeApply)
+    monkeypatch.setattr(sending, "notify", lambda *args: None)
     cfg = type("Cfg", (), {})()
     cfg.dataDir = tmp_path
     # Une seule candidature permise : le doublon écarté ne doit pas la consommer.
-    store.add(dataclasses.replace(hellowork.parseOffer("3", offerPage()), title="Autre poste H/F"))
+    store.add(dataclasses.replace(offers.parseOffer("3", offerPage()), title="Autre poste H/F"))
     store.scored("3", 8, "bon profil", "Bonjour", minScore=7)
     cfg.search = Search([], "", ("CDI",), 1, 7, 1, 1, (0, 0), ())
     cfg.candidate = type("C", (), {"firstName": "", "lastName": "", "email": "", "cvPdf": None})()
     cfg.answers = None
     store.setStatus("1", "applied")  # déjà envoyée lors d'un passage précédent
-    asyncio.run(cli.sendApplications(None, None, cfg, store))
-    assert sent == [hellowork.offerUrl("3")]
+    asyncio.run(sending.sendApplications(None, None, cfg, store))
+    assert sent == [offers.offerUrl("3")]
     statuses = store.counts()
     assert statuses == {"applied": 2, "rejected": 1}
     duplicate = [r for r in store.byStatus("rejected")][0]
@@ -606,18 +609,18 @@ def testSendSkipsCopiesOfAnOfferAlreadySent(tmp_path, monkeypatch):
 
 
 def testLastRunLineWarnsWhenTimerLooksStopped():
-    from candibot import cli
+    from candibot.cli import commands
 
     now = datetime(2026, 10, 22, 12, tzinfo=UTC)
-    assert cli.lastRunLine(None, now) == "dernier passage : aucun enregistré"
-    assert "vérifiez le timer" not in cli.lastRunLine("2026-10-22T07:30:00+00:00", now)
-    assert "vérifiez le timer" in cli.lastRunLine("2026-10-12T07:30:00+00:00", now)
+    assert commands.lastRunLine(None, now) == "dernier passage : aucun enregistré"
+    assert "vérifiez le timer" not in commands.lastRunLine("2026-10-22T07:30:00+00:00", now)
+    assert "vérifiez le timer" in commands.lastRunLine("2026-10-12T07:30:00+00:00", now)
 
 
 def testRetryRequeuesOnlyFailedOrUnconfirmedOffers(tmp_path):
     store = Store(tmp_path / "db.sqlite")
     for offerId in ("1", "2", "3"):
-        store.add(hellowork.parseOffer(offerId, offerPage()))
+        store.add(offers.parseOffer(offerId, offerPage()))
     store.scored("1", 9, "ok", "Lettre", minScore=7)
     store.setStatus("1", "needs_review", "étape 2 : champs obligatoires vides")
     store.setStatus("2", "failed", "timeout")  # jamais notée : pas de lettre
@@ -631,7 +634,7 @@ def testRetryRequeuesOnlyFailedOrUnconfirmedOffers(tmp_path):
 
 
 def testEmptyAnswersLeaveQuestionsUnanswered():
-    from candibot.questions import Answers, answer
+    from candibot.sites.hellowork.questions import Answers, answer
 
     empty = Answers("", "", 0, "")
     civ = [("", "Choisir"), ("1", "Madame"), ("2", "Monsieur")]
@@ -660,7 +663,7 @@ def testStoreAddsNewColumnsToAnOldDatabase(tmp_path):
     old.close()
     store = Store(path)
     assert store.offers()[0]["query"] is None and store.offers()[0]["outcome"] is None
-    store.add(hellowork.parseOffer("1", offerPage()), "community manager")
+    store.add(offers.parseOffer("1", offerPage()), "community manager")
     assert [r["query"] for r in store.offers() if r["id"] == "1"] == ["community manager"]
     assert {r["id"]: r["site"] for r in store.offers()} == {"9": "hellowork", "1": "hellowork"}
     store.close()
@@ -669,7 +672,7 @@ def testStoreAddsNewColumnsToAnOldDatabase(tmp_path):
 def testExternalOffersAreScoredButStayManual(tmp_path):
     store = Store(tmp_path / "db.sqlite")
     for day, offerId in enumerate(("1", "2", "3"), 1):
-        store.add(hellowork.parseOffer(offerId, offerPage(external=True)))
+        store.add(offers.parseOffer(offerId, offerPage(external=True)))
         store.db.execute(
             "UPDATE offers SET seen_at = ? WHERE id = ?", (f"2026-10-0{day}T08:00:00+00:00", offerId)
         )
@@ -682,46 +685,46 @@ def testExternalOffersAreScoredButStayManual(tmp_path):
 
 
 def testScoreSpendsLeftoverBudgetOnExternalOffers(tmp_path, monkeypatch):
-    from candibot import cli
+    from candibot.pipeline import scoring
 
     store = Store(tmp_path / "db.sqlite")
-    store.add(hellowork.parseOffer("1", offerPage()))
+    store.add(offers.parseOffer("1", offerPage()))
     for offerId in ("2", "3"):  # deux offres externes distinctes
-        offer = hellowork.parseOffer(offerId, offerPage(external=True))
+        offer = offers.parseOffer(offerId, offerPage(external=True))
         store.add(dataclasses.replace(offer, title=f"Poste {offerId} H/F"))
-    monkeypatch.setattr(cli.shutil, "which", lambda tool: f"/usr/bin/{tool}")
-    monkeypatch.setattr(cli.llm, "evaluate", lambda *a, **k: llm.Evaluation(9, "bon profil", "Bonjour"))
+    monkeypatch.setattr(scoring.shutil, "which", lambda tool: f"/usr/bin/{tool}")
+    monkeypatch.setattr(scoring.llm, "evaluate", lambda *a, **k: llm.Evaluation(9, "bon profil", "Bonjour"))
     cfg = type("Cfg", (), {})()
     cfg.search = Search([], "", ("CDI",), 1, 7, 2, 10, (0, 0), ())  # max_scored = 2
     cfg.candidate = cfg.models = None
     cfg.agent = "opencode"
-    cli.score(cfg, store)
+    scoring.score(cfg, store)
     assert store.counts() == {"drafted": 1, "external": 2}
     assert len(store.unscoredExternal()) == 1  # 1 offre notée + 1 externe = budget de 2
     # Un doublon écarté sans appel au modèle laisse son budget aux offres externes.
-    store.add(hellowork.parseOffer("4", offerPage()))
-    cli.score(cfg, store)
+    store.add(offers.parseOffer("4", offerPage()))
+    scoring.score(cfg, store)
     assert store.counts() == {"drafted": 1, "external": 2, "rejected": 1}
     assert store.unscoredExternal() == []
     store.close()
 
 
 def testExternalCopiesAreScoredOnce(tmp_path, monkeypatch):
-    from candibot import cli
+    from candibot.pipeline import scoring
 
     store = Store(tmp_path / "db.sqlite")
     for offerId in ("1", "2"):  # la même annonce externe sous deux identifiants
-        store.add(hellowork.parseOffer(offerId, offerPage(external=True)))
+        store.add(offers.parseOffer(offerId, offerPage(external=True)))
     calls = []
-    monkeypatch.setattr(cli.shutil, "which", lambda tool: f"/usr/bin/{tool}")
+    monkeypatch.setattr(scoring.shutil, "which", lambda tool: f"/usr/bin/{tool}")
     monkeypatch.setattr(
-        cli.llm, "evaluate", lambda *a, **k: calls.append(1) or llm.Evaluation(9, "bon profil", "Bonjour")
+        scoring.llm, "evaluate", lambda *a, **k: calls.append(1) or llm.Evaluation(9, "bon profil", "Bonjour")
     )
     cfg = type("Cfg", (), {})()
     cfg.search = Search([], "", ("CDI",), 1, 7, 1, 10, (0, 0), ())  # une seule notation permise
     cfg.candidate = cfg.models = None
     cfg.agent = "opencode"
-    cli.score(cfg, store)
+    scoring.score(cfg, store)
     assert len(calls) == 1  # la copie écartée n'a pas pris la seule place
     assert store.counts() == {"external": 1, "rejected": 1}
     store.close()
@@ -730,17 +733,17 @@ def testExternalCopiesAreScoredOnce(tmp_path, monkeypatch):
 def testOutcomeAndFollowUps(tmp_path):
     from datetime import timedelta
 
-    from candibot.store import FOLLOW_UP_DAYS
+    from candibot.core.store import FOLLOW_UP_DAYS
 
     store = Store(tmp_path / "db.sqlite")
     for offerId in ("1", "2", "3"):
-        store.add(hellowork.parseOffer(offerId, offerPage()))
+        store.add(offers.parseOffer(offerId, offerPage()))
         store.setStatus(offerId, "applied")
     later = datetime.now(UTC) + timedelta(days=FOLLOW_UP_DAYS)
     assert store.followUps(datetime.now(UTC)) == []
     assert store.setOutcome("1", "entretien")
     assert not store.setOutcome("404", "refus")
-    store.add(hellowork.parseOffer("4", offerPage()))
+    store.add(offers.parseOffer("4", offerPage()))
     assert not store.setOutcome("4", "refus")  # pas envoyée
     with pytest.raises(ValueError):
         store.setOutcome("2", "peut-être")
@@ -754,7 +757,7 @@ def testOutcomeAndFollowUps(tmp_path):
 
 def testRecapShowsLetterForManualOffers(tmp_path):
     store = Store(tmp_path / "db.sqlite")
-    store.add(hellowork.parseOffer("1", offerPage(external=True)))
+    store.add(offers.parseOffer("1", offerPage(external=True)))
     store.scored("1", 8, "bon profil", "Bonjour,\nMaxime", minScore=7, passing="external")
     body = mailer.render(store.since("2000-01-01"), sent=False)
     assert "À faire à la main" in body and "[8/10]" in body and "    Bonjour," in body
@@ -765,12 +768,12 @@ def testRecapShowsLetterForManualOffers(tmp_path):
 
 def testDashboardGroupsOffersByQuery(tmp_path):
     store = Store(tmp_path / "db.sqlite")
-    store.add(hellowork.parseOffer("1", offerPage()), "community manager")
+    store.add(offers.parseOffer("1", offerPage()), "community manager")
     store.scored("1", 8, "bon profil", "Bonjour", minScore=7)
     store.setStatus("1", "applied")
-    store.add(hellowork.parseOffer("2", offerPage()), "community manager")
+    store.add(offers.parseOffer("2", offerPage()), "community manager")
     store.scored("2", 3, "hors profil", "", minScore=7)
-    store.add(hellowork.parseOffer("3", offerPage()))
+    store.add(offers.parseOffer("3", offerPage()))
     page = dashboard.render(store.offers(), [], datetime.now(UTC))
     assert (
         '<td>community manager</td><td class="num">2</td><td class="num">5,5</td><td class="num">1</td>'
@@ -781,21 +784,21 @@ def testDashboardGroupsOffersByQuery(tmp_path):
 
 
 def testDuplicatesDoNotUseTheBudgetOfNewOffers(tmp_path, monkeypatch):
-    from candibot import cli
+    from candibot.pipeline import scoring
 
     store = Store(tmp_path / "db.sqlite")
-    store.add(hellowork.parseOffer("1", offerPage()))
+    store.add(offers.parseOffer("1", offerPage()))
     store.setStatus("1", "applied")
-    store.add(hellowork.parseOffer("2", offerPage()))  # copie de l'offre 1, vue en premier
+    store.add(offers.parseOffer("2", offerPage()))  # copie de l'offre 1, vue en premier
     store.db.execute("UPDATE offers SET seen_at = '2026-01-01T00:00:00+00:00' WHERE id = '2'")
-    store.add(dataclasses.replace(hellowork.parseOffer("3", offerPage()), title="Autre poste H/F"))
-    monkeypatch.setattr(cli.shutil, "which", lambda tool: f"/usr/bin/{tool}")
-    monkeypatch.setattr(cli.llm, "evaluate", lambda *a, **k: llm.Evaluation(9, "bon profil", "Bonjour"))
+    store.add(dataclasses.replace(offers.parseOffer("3", offerPage()), title="Autre poste H/F"))
+    monkeypatch.setattr(scoring.shutil, "which", lambda tool: f"/usr/bin/{tool}")
+    monkeypatch.setattr(scoring.llm, "evaluate", lambda *a, **k: llm.Evaluation(9, "bon profil", "Bonjour"))
     cfg = type("Cfg", (), {})()
     cfg.search = Search([], "", ("CDI",), 1, 7, 1, 10, (0, 0), ())  # une seule notation permise
     cfg.candidate = cfg.models = None
     cfg.agent = "opencode"
-    cli.score(cfg, store)
+    scoring.score(cfg, store)
     assert store.counts() == {"applied": 1, "rejected": 1, "drafted": 1}
     store.close()
 
@@ -822,7 +825,7 @@ LBA_JOB = {
 
 
 def testParseJobBuildsAnOfferFromTheApi():
-    from candibot import labonnealternance
+    from candibot.sites import labonnealternance
 
     offer = labonnealternance.parseJob(LBA_JOB)
     assert offer.id == "lba-6687165396d5"
@@ -841,7 +844,7 @@ def testParseJobBuildsAnOfferFromTheApi():
 
 
 def testLbaOffersWithoutSimplifiedFormStayManual():
-    from candibot import labonnealternance
+    from candibot.sites import labonnealternance
 
     noForm = {**LBA_JOB, "apply": {"url": "https://example.com", "recipient_id": None}}
     questions = {**LBA_JOB, "offer": {**LBA_JOB["offer"], "to_applicant_questions": ["Pourquoi nous ?"]}}
@@ -864,14 +867,14 @@ def testLbaOffersWithoutSimplifiedFormStayManual():
 def testLbaSearchParamsRepeatDepartements():
     from urllib.parse import parse_qs
 
-    from candibot import labonnealternance
+    from candibot.sites import labonnealternance
 
     params = parse_qs(labonnealternance.searchParams(("E1103", "M1705"), ("75", "92")))
     assert params == {"romes": ["E1103,M1705"], "departements": ["75", "92"]}
 
 
 def testConfigChecksSitesAndLbaSettings(tmp_path):
-    from candibot.config import load
+    from candibot.core.config import load
 
     assert load(writeConfig(tmp_path, 'contracts = ["CDI"]')).search.sites == ("hellowork",)
     lba = 'contracts = ["Alternance"]\nsites = ["labonnealternance"]\n'
@@ -893,28 +896,51 @@ def testConfigChecksSitesAndLbaSettings(tmp_path):
 def testSendRoutesLbaOffersToTheApi(tmp_path, monkeypatch):
     import asyncio
 
-    from candibot import cli, labonnealternance
+    from candibot.pipeline import sending
+    from candibot.sites import labonnealternance
 
     store = Store(tmp_path / "db.sqlite")
     offer = labonnealternance.parseJob(LBA_JOB)
     store.add(offer)
     store.scored(offer.id, 9, "bon profil", "Bonjour", minScore=7)
-    store.add(hellowork.parseOffer("1", offerPage()))  # site non choisi : reste en attente
+    store.add(offers.parseOffer("1", offerPage()))  # site non choisi : reste en attente
     store.scored("1", 9, "bon profil", "Bonjour", minScore=7)
     sent = []
 
     async def fakeApply(session, page, url, **kwargs):
         sent.append((url, kwargs["phone"]))
-        return application.ApplyResult("applied", "confirmée")
+        return ApplyResult("applied", "confirmée")
 
-    monkeypatch.setattr(cli.labonnealternance, "apply", fakeApply)
-    monkeypatch.setattr(cli, "notify", lambda *args: None)
+    monkeypatch.setattr(sending.labonnealternance, "apply", fakeApply)
+    monkeypatch.setattr(sending, "notify", lambda *args: None)
     cfg = type("Cfg", (), {})()
     cfg.dataDir = tmp_path
     cfg.search = Search([], "", ("Alternance",), 1, 7, 1, 5, (0, 0), (), ("labonnealternance",))
     cfg.candidate = type("C", (), {"firstName": "A", "lastName": "B", "email": "e", "cvPdf": None})()
     cfg.answers = type("A", (), {"phone": "0600000000"})()
-    asyncio.run(cli.sendApplications(None, None, cfg, store))
+    asyncio.run(sending.sendApplications(None, None, cfg, store))
     assert sent == [(offer.url, "0600000000")]
     assert store.counts() == {"applied": 1, "drafted": 1}
     store.close()
+
+
+def testBrowserConfiguration(tmp_path):
+    from candibot.core.config import load
+    from candibot.pipeline import runner
+
+    cfg = load(writeConfig(tmp_path, 'contracts = ["CDI"]\n[browser]\ngluetun = true'))
+    assert cfg.gluetun
+    browser = runner.browserConfig(cfg)
+    assert browser.solve_cloudflare and browser.chromium_sandbox
+    assert browser.uses_virtual_display()
+    assert browser.user_data_dir == tmp_path / "data" / "browser"
+    with pytest.raises(SystemExit, match="browser.gluetun"):
+        load(writeConfig(tmp_path, 'contracts = ["CDI"]\n[browser]\ngluetun = "false"'))
+
+
+def testGluetunStopsWhenContainerIsDown(monkeypatch):
+    from candibot.core import gluetun
+
+    monkeypatch.setattr(gluetun.subprocess, "check_output", lambda *args, **kwargs: "")
+    with pytest.raises(SystemExit, match="Gluetun"):
+        gluetun.enter()

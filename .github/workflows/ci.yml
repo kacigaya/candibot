@@ -25,6 +25,9 @@ jobs:
         run: uv run ruff format --check .
       # tests/test_apply_browser.py drives a real Chromium against simulated pages.
       - name: Install Chromium
-        run: uv run patchright install --with-deps chromium
+        run: uv run webskrap install
+      # Ubuntu's AppArmor blocks the unprivileged user namespaces that the Chromium sandbox needs.
+      - name: Allow Chromium sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Test
         run: uv run pytest -q

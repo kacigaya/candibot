@@ -1,18 +1,17 @@
 """Parcours `labonnealternance.apply` dans un vrai Chromium, contre une fiche simulée.
 
 Les requêtes sont interceptées : aucun accès réseau. La fiche reprend les sélecteurs
-relevés sur le site le 05/11/2026 (voir labonnealternance.py). Le formulaire s'ouvre
+relevés sur le site le 05/11/2026 (voir sites/labonnealternance.py). Le formulaire s'ouvre
 au clic, affiche le nom du CV chargé, et répond comme le site après l'envoi.
 """
 
 import asyncio
 import json
 
-from patchright.async_api import Route, async_playwright
+from browser_fixture import simulatedBrowser
 
-from candibot import labonnealternance
+from candibot.sites import labonnealternance
 
-HTML = "text/html; charset=utf-8"
 URL = labonnealternance.offerUrl("offres_emploi_lba", "abc123")
 
 # `{reply}` : code JavaScript qui remplace le formulaire après l'envoi, comme le site.
@@ -52,52 +51,37 @@ FAILED = (
 )
 
 
-class FakeSession:
-    """Remplace WebSkrapSession : le clic « humain » devient un clic Playwright."""
-
-    async def human_click(self, page, selector: str) -> None:
-        await page.click(selector)
-
-
 def runApply(tmp_path, *, reply: str = SENT, extra: str = "", applied: bool = False):
     """Lance `apply` sur la fiche simulée. Renvoie le résultat et les envois reçus."""
     posts: list[dict] = []
     offer = OFFER.replace("{extra}", extra).replace("{reply}", reply)
     (tmp_path / "cv.pdf").write_bytes(b"%PDF-1.4")
 
-    async def handle(route: Route) -> None:
-        request = route.request
-        if request.method == "POST":
-            posts.append(json.loads(request.post_data or "{}"))
-            await route.fulfill(status=200, body="{}")
-        elif request.url.startswith(URL):
-            await route.fulfill(content_type=HTML, body=offer)
-        else:
-            await route.fulfill(status=204, body="")
+    def handle(request):
+        if request["method"] == "POST":
+            posts.append(json.loads(request["postData"]))
+            return "{}"
+        if request["url"].startswith(URL):
+            return offer
+        return None
 
     async def main():
-        async with async_playwright() as p:
-            browser = await p.chromium.launch(args=["--no-sandbox"])
-            page = await browser.new_page()
-            await page.route("**/*", handle)
-            if applied:  # date d'envoi gardée par le site après une candidature
-                await page.goto(URL)
+        async with simulatedBrowser(handle) as (session, page):
+            if applied:
+                await page.goto(URL, wait_until="load", timeout_s=5)
                 await page.evaluate("localStorage.setItem('application-offres_emploi_lba-abc123', '1')")
-            try:
-                return await labonnealternance.apply(
-                    FakeSession(),
-                    page,
-                    URL,
-                    firstName="Maxime",
-                    lastName="NOM",
-                    email="maxime@example.com",
-                    phone="0612345678",
-                    cvPdf=tmp_path / "cv.pdf",
-                    letter="Bonjour,\nMaxime NOM",
-                    screenshot=tmp_path / "shots" / "1.png",
-                )
-            finally:
-                await browser.close()
+            return await labonnealternance.apply(
+                session,
+                page,
+                URL,
+                firstName="Maxime",
+                lastName="NOM",
+                email="maxime@example.com",
+                phone="0612345678",
+                cvPdf=tmp_path / "cv.pdf",
+                letter="Bonjour,\nMaxime NOM",
+                screenshot=tmp_path / "shots" / "1.png",
+            )
 
     return asyncio.run(main()), posts
 

@@ -1,18 +1,17 @@
 """Parcours `application.apply` dans un vrai Chromium, contre des pages HelloWork simulées.
 
 Les requêtes vers hellowork.com sont interceptées : aucun accès réseau. Le
-formulaire reprend les sélecteurs relevés sur le site (voir application.py).
+formulaire reprend les sélecteurs relevés sur le site (voir sites/hellowork/application.py).
 """
 
 import asyncio
 from urllib.parse import urlparse
 
-from patchright.async_api import Route, async_playwright
+from browser_fixture import simulatedBrowser
 
-from candibot import application, hellowork
-from candibot.questions import Answers
+from candibot.sites.hellowork import application, offers
+from candibot.sites.hellowork.questions import Answers
 
-HTML = "text/html; charset=utf-8"
 TITLE, COMPANY = "Chargé de Communication H/F", "ACME"
 ANSWERS = Answers("Madame", "immédiate", 1867.02, "100 % du SMIC", "06 12 34 56 78")
 
@@ -40,13 +39,6 @@ CARD = (
 )
 
 
-class FakeSession:
-    """Remplace WebSkrapSession : le clic « humain » devient un clic Playwright."""
-
-    async def human_click(self, page, selector: str) -> None:
-        await page.click(selector)
-
-
 def runApply(tmp_path, *, offerHtml: str, listedAfterReads: int = 1):
     """Lance `apply` sur l'offre simulée. Renvoie le résultat et les envois reçus.
 
@@ -56,53 +48,49 @@ def runApply(tmp_path, *, offerHtml: str, listedAfterReads: int = 1):
     posts: list[str] = []
     reads = 0
 
-    async def handle(route: Route) -> None:
+    def handle(request):
         nonlocal reads
-        request = route.request
-        path = urlparse(request.url).path
-        if request.method == "POST":
-            posts.append(request.post_data or "")
-            await route.fulfill(content_type=HTML, body="<html><body>Merci</body></html>")
-        elif path.endswith("/mes-candidatures.html"):
+        path = urlparse(request["url"]).path
+        if request["method"] == "POST":
+            posts.append(request["postData"])
+            return "<html><body>Merci</body></html>"
+        if path.endswith("/mes-candidatures.html"):
             reads += bool(posts)
             listed = posts and reads >= listedAfterReads
-            await route.fulfill(content_type=HTML, body=f"<html><body>{CARD if listed else ''}</body></html>")
-        elif path.startswith("/fr-fr/emplois/"):
-            await route.fulfill(content_type=HTML, body=offerHtml)
-        else:
-            await route.fulfill(status=204, body="")
+            return f"<html><body>{CARD if listed else ''}</body></html>"
+        if path.startswith("/fr-fr/emplois/"):
+            return offerHtml
+        return None
 
     async def main():
-        async with async_playwright() as p:
-            browser = await p.chromium.launch(args=["--no-sandbox"])
-            page = await browser.new_page()
-            await page.route("**/*", handle)
-            try:
-                return await application.apply(
-                    FakeSession(),
-                    page,
-                    hellowork.offerUrl("1"),
-                    title=TITLE,
-                    company=COMPANY,
-                    firstName="Maxime",
-                    lastName="NOM",
-                    email="maxime@example.com",
-                    cvPdf=tmp_path / "cv.pdf",
-                    letter="Bonjour,\nMaxime NOM",
-                    screenshot=tmp_path / "1.png",
-                    answers=ANSWERS,
-                )
-            finally:
-                await browser.close()
+        async with simulatedBrowser(handle) as (session, page):
+            return await application.apply(
+                session,
+                page,
+                offers.offerUrl("1"),
+                title=TITLE,
+                company=COMPANY,
+                firstName="Maxime",
+                lastName="NOM",
+                email="maxime@example.com",
+                cvPdf=tmp_path / "cv.pdf",
+                letter="Bonjour,\nMaxime NOM",
+                screenshot=tmp_path / "1.png",
+                answers=ANSWERS,
+            )
 
     return asyncio.run(main()), posts
 
 
 def testApplyFillsFormAndChecksMyApplications(tmp_path):
-    result, posts = runApply(tmp_path, offerHtml=OFFER.replace("{extra}", ""))
+    extra = """<label for="c">Civilité</label>
+    <select name="civility" id="c" required>
+    <option value="">Choisir</option><option value="mme">Madame</option></select>"""
+    result, posts = runApply(tmp_path, offerHtml=OFFER.replace("{extra}", extra))
     assert result.status == "applied", result.detail
     assert len(posts) == 1
     sent = posts[0]
+    assert "civility=mme" in sent
     assert "Firstname=Maxime" in sent and "LastName=NOM" in sent and "maxime%40example.com" in sent
     assert "MotivationLetter=Bonjour" in sent and "HasAcceptedCGU=on" in sent
     assert (tmp_path / "1-etape1-avant.png").is_file()
@@ -151,24 +139,17 @@ POSTING = (
 def runCheck(*, searchHtml: str, offerHtml: str) -> list[str]:
     """Lance `application.check` contre une recherche et une fiche simulées."""
 
-    async def handle(route: Route) -> None:
-        path = urlparse(route.request.url).path
+    def handle(request):
+        path = urlparse(request["url"]).path
         if path.endswith("/recherche.html"):
-            await route.fulfill(content_type=HTML, body=searchHtml)
-        elif path.startswith("/fr-fr/emplois/"):
-            await route.fulfill(content_type=HTML, body=offerHtml)
-        else:
-            await route.fulfill(status=204, body="")
+            return searchHtml
+        if path.startswith("/fr-fr/emplois/"):
+            return offerHtml
+        return None
 
     async def main():
-        async with async_playwright() as p:
-            browser = await p.chromium.launch(args=["--no-sandbox"])
-            page = await browser.new_page()
-            await page.route("**/*", handle)
-            try:
-                return await application.check(page, "marketing", "Paris", ("CDI",))
-            finally:
-                await browser.close()
+        async with simulatedBrowser(handle) as (session, page):
+            return await application.check(page, "marketing", "Paris", ("CDI",))
 
     return asyncio.run(main())
 
@@ -186,3 +167,44 @@ def testCheckReportsBrokenPages():
     noForm = f"<html><body>{POSTING}<a data-cy='applyButtonHeader'>Postuler</a></body></html>"
     problems = runCheck(searchHtml=SEARCH, offerHtml=noForm)
     assert len(problems) == 1 and "formulaire introuvable" in problems[0]
+
+
+def testOverlayPreventsApplyClick():
+    import pytest
+    from webskrap import WebSkrapError
+
+    html = """<button data-cy="applyButtonHeader">Postuler</button>
+    <div style="position:fixed;inset:0" onclick="document.title='clic'"></div>"""
+
+    async def main():
+        async with simulatedBrowser(lambda request: html) as (_, page):
+            await page.goto(offers.offerUrl("1"), wait_until="load", timeout_s=5)
+            with pytest.raises(WebSkrapError, match="covers"):
+                await application.openApplication(page)
+            assert await page.evaluate("document.title") == ""
+
+    asyncio.run(main())
+
+
+def testBlockedSearchStopsCollection(monkeypatch):
+    import pytest
+    from webskrap import ErrorCode, WebSkrapError
+
+    from candibot.core.config import Search
+    from candibot.pipeline import collection
+    from candibot.sites import browser
+
+    async def blocked(page, events, response, **options):
+        assert options["solve_cloudflare"] is True
+        raise WebSkrapError("Cloudflare", code=ErrorCode.BLOCKED)
+
+    monkeypatch.setattr(browser, "settle", blocked)
+
+    async def main():
+        async with simulatedBrowser(lambda request: SEARCH) as (_, page):
+            search = Search(["x"], "Paris", ("CDI",), 1, 7, 1, 1, (0, 0), ())
+            cfg = type("Config", (), {"search": search})()
+            with pytest.raises(WebSkrapError, match="Cloudflare"):
+                await collection.collect(page, cfg, None)
+
+    asyncio.run(main())

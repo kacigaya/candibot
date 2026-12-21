@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://www.python.org/"><img alt="Python 3.12 ou plus récent" src="https://shieldcn.dev/badge/Python-3.12%2B-3776ab.svg?variant=secondary&amp;logo=python"></a>
   <a href="https://docs.astral.sh/uv/"><img alt="uv" src="https://shieldcn.dev/badge/uv-gestionnaire%20de%20paquets-de5fe9.svg?variant=secondary&amp;logo=uv"></a>
-  <a href="https://github.com/kacigaya/webskrap"><img alt="Navigateur WebSkrap" src="https://shieldcn.dev/badge/WebSkrap-Patchright-2ead33.svg?variant=secondary&amp;logo=playwright"></a>
+  <a href="https://github.com/kacigaya/webskrap"><img alt="Navigateur WebSkrap" src="https://shieldcn.dev/badge/WebSkrap-4.5.0-2ead33.svg?variant=secondary"></a>
   <a href="https://opencode.ai/"><img alt="Modèles gratuits OpenCode" src="https://shieldcn.dev/badge/OpenCode-mod%C3%A8les%20gratuits-171717.svg?variant=secondary"></a>
   <img alt="Compatible Linux" src="https://shieldcn.dev/badge/Linux-compatible-171717.svg?variant=secondary&amp;logo=linux">
   <a href="https://github.com/kacigaya/candibot/blob/main/LICENSE"><img alt="Licence MIT" src="https://shieldcn.dev/github/license/kacigaya/candibot.svg?variant=secondary"></a>
@@ -34,7 +34,7 @@
 - Tourne une fois par jour avec un timer systemd
 
 > [!IMPORTANT]
-> HelloWork interdit probablement l'automatisation dans ses CGU. Votre compte candidat peut être suspendu. candibot limite son rythme (`max_applications`, `pause_seconds`), mais ne contourne aucun captcha ni blocage.
+> HelloWork interdit probablement l'automatisation dans ses CGU. Votre compte candidat peut être suspendu. WebSkrap peut cliquer sur la case Turnstile de Cloudflare (`solve_cloudflare=True`). Si le défi persiste, la recherche s’arrête.
 
 ## Installation
 
@@ -45,7 +45,7 @@
 | [uv](https://docs.astral.sh/uv/) | Python 3.12 et dépendances |
 | Un agent : [opencode](https://opencode.ai/) (défaut), [Claude Code](https://code.claude.com/) ou [Codex](https://github.com/openai/codex) | Notation et lettres. OpenCode utilise ses modèles gratuits `opencode/*`. Claude Code et Codex utilisent votre compte : connectez-vous une fois hors de candibot. |
 | [bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) | Bac à sable pour l'agent |
-| Chromium de Patchright | Navigateur. Lancer `uv run patchright install chromium` s'il manque. |
+| Chrome for Testing | Navigateur. Lancer `uv run webskrap install` s'il manque. |
 
 ### Mise en place
 
@@ -53,6 +53,7 @@
 git clone https://github.com/kacigaya/candibot.git
 cd candibot
 uv sync
+uv run webskrap install
 cp config.example.toml config.toml
 ```
 
@@ -63,6 +64,12 @@ Ensuite :
 3. Déposez une version texte de votre CV dans `data/cv.md`. Le modèle lit seulement ce fichier pour noter les offres et rédiger les lettres.
 
 `config.toml`, `.env` et `data/` sont ignorés par Git.
+
+### Réseau Gluetun sous Linux
+
+Pour utiliser le conteneur Podman système `gluetun`, activez `gluetun = true` dans la section `[browser]` de `config.toml`. Par défaut, les nouvelles installations utilisent le réseau de l’hôte.
+
+Les commandes `run` et `check` utilisent alors le réseau du conteneur pour Chromium, les API, le modèle et les emails. Elles exigent que `sudo -n` autorise l’inspection du conteneur et l’entrée dans son espace réseau avec `nsenter`. Le bot reprend ensuite l’identité de l’utilisateur avec `runuser` et recharge `.env`. Placez les clés dans ce fichier car `sudo` peut filtrer les variables du terminal. Si le réseau du conteneur est indisponible, la commande s’arrête.
 
 ### Mise en place avec un agent
 
@@ -247,7 +254,7 @@ Un passage échoue s'il ne trouve aucune offre dans les résultats, ou si, avec 
 
 ## Développement
 
-`tests/test_apply_browser.py` et `tests/test_apply_lba_browser.py` parcourent les formulaires de candidature dans Chromium, contre des pages HelloWork et La bonne alternance simulées, sans réseau. Il faut le Chromium de Patchright.
+`tests/test_apply_browser.py` et `tests/test_apply_lba_browser.py` parcourent les formulaires de candidature dans Chromium, contre des pages HelloWork et La bonne alternance simulées, sans réseau. Ces tests nécessitent Chrome for Testing.
 
 Le nommage suit une convention propre au projet (camelCase), vérifiée par `tests/test_naming.py`. Voir [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -261,8 +268,8 @@ uv run ruff format --check .
 
 ## Limites
 
-- Les sélecteurs HelloWork ont été vérifiés le 22/10/2026. Lancez `uv run candibot check` pour les revérifier. Si le site change, corrigez-les dans [`src/candibot/hellowork.py`](src/candibot/hellowork.py) (recherche et fiches) ou [`src/candibot/application.py`](src/candibot/application.py) (formulaire).
-- Les sélecteurs de La bonne alternance ont été vérifiés le 05/11/2026, sur le site et dans son [code source](https://github.com/mission-apprentissage/labonnealternance). S'il change, corrigez-les dans [`src/candibot/labonnealternance.py`](src/candibot/labonnealternance.py).
+- Les sélecteurs HelloWork ont été vérifiés le 22/10/2026. Lancez `uv run candibot check` pour les revérifier. Si le site change, corrigez-les dans [`src/candibot/sites/hellowork/offers.py`](src/candibot/sites/hellowork/offers.py) (recherche et fiches) ou [`src/candibot/sites/hellowork/application.py`](src/candibot/sites/hellowork/application.py) (formulaire).
+- Les sélecteurs de La bonne alternance ont été vérifiés le 05/11/2026, sur le site et dans son [code source](https://github.com/mission-apprentissage/labonnealternance). S'il change, corrigez-les dans [`src/candibot/sites/labonnealternance.py`](src/candibot/sites/labonnealternance.py).
 - Le contrôle des doublons compare le titre, l'entreprise et le lieu. Les deux sites n'écrivent pas le lieu de la même façon : une offre publiée sur les deux sites peut recevoir deux candidatures. Si vous choisissez les deux sites, relisez les lettres avec `candibot review`.
 - « Mes candidatures » n'affiche pas l'identifiant de l'offre. La correspondance se fait donc sur le titre et l'entreprise d'une même carte. Seule la première page (les plus récentes) est lue.
 

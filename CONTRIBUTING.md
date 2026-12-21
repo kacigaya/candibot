@@ -4,7 +4,7 @@
 
 ```bash
 uv sync
-uv run patchright install chromium
+uv run webskrap install
 ```
 
 ## Vérifications
@@ -30,7 +30,7 @@ Le projet ne suit pas PEP 8 pour les noms :
 Exceptions :
 
 - les clés de `config.toml` et les colonnes SQLite restent en snake_case ;
-- les noms imposés par une bibliothèque (Patchright, argparse, pytest) restent tels quels. Avec argparse, utilisez `dest=` pour obtenir un nom en camelCase.
+- les noms imposés par une bibliothèque (WebSkrap, argparse, pytest) restent tels quels. Avec argparse, utilisez `dest=` pour obtenir un nom en camelCase.
 
 Ruff ne sait pas vérifier cette convention. `tests/test_naming.py` le fait. Pour un nouveau nom imposé par du code externe, ajoutez-le à `EXTERNAL` dans ce test.
 

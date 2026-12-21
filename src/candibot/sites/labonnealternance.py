@@ -18,12 +18,11 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import urlencode
 
-from patchright.async_api import Page
-from patchright.async_api import TimeoutError as PlaywrightTimeout
 from webskrap import WebSkrapSession
+from webskrap.driver.cdp import CDPPage as Page
 
-from candibot.application import ApplyResult, humanClick
-from candibot.hellowork import Offer, htmlText
+from candibot.sites.browser import capture, clickVisible, exists, fill, navigate, upload, waitFor
+from candibot.sites.common import ApplyResult, Offer, htmlText
 
 SITE = "labonnealternance"
 API = "https://api.apprentissage.beta.gouv.fr/api"
@@ -31,7 +30,7 @@ BASE = "https://labonnealternance.apprentissage.beta.gouv.fr"
 PREFIX = "lba-"  # préfixe des identifiants en base, pour les distinguer des offres HelloWork
 ROME = re.compile(r"^[A-N]\d{4}$")
 # Bouton du formulaire. La fiche en contient deux (mise en page mobile et bureau) : seul un est visible.
-APPLY = "[data-testid='postuler-button']:visible >> nth=0"
+APPLY = "[data-testid='postuler-button']"
 SUBMIT = "[data-testid='candidature-not-sent']"
 SENT = "Votre candidature a bien été envoyée"
 FAILED = "[data-testid^='CandidatureSpontaneeFailed']"
@@ -113,25 +112,21 @@ def search(romes: tuple[str, ...], departements: tuple[str, ...]) -> list[Offer]
     return list({o.id: o for o in offers}.values())
 
 
-async def _openForm(session: WebSkrapSession | None, page: Page, url: str) -> ApplyResult | None:
+async def _openForm(page: Page, url: str) -> ApplyResult | None:
     """Ouvre le formulaire de la fiche. Renvoie un résultat si la candidature est impossible ou déjà faite."""
-    await page.goto(url, wait_until="domcontentloaded")
+    await navigate(page, url)
     try:
-        await page.locator("[data-testid^='candidater-']").first.wait_for(state="attached", timeout=15_000)
-    except PlaywrightTimeout:
+        await waitFor(page, "s => !!document.querySelector(s)", "[data-testid^='candidater-']")
+    except TimeoutError:
         return ApplyResult("failed", "bloc de candidature introuvable (offre retirée ou site changé)")
     # Le site garde la date d'envoi dans le navigateur (`application-<type>-<id>`) et remplace
     # alors le bouton par le statut de la candidature.
     path = url.removeprefix(BASE).split("/")
     if await page.evaluate("k => localStorage.getItem(k) !== null", f"application-{path[2]}-{path[3]}"):
         return ApplyResult("applied", "déjà envoyée depuis ce navigateur, rien de renvoyé")
-    if not await page.locator(APPLY).count():
+    if not await clickVisible(page, APPLY):
         return ApplyResult("rejected", "offre expirée ou sans candidature simplifiée")
-    if session is None:
-        await page.click(APPLY)
-    else:
-        await humanClick(session, page, APPLY)
-    await page.locator(SUBMIT).wait_for(state="visible", timeout=15_000)
+    await waitFor(page, "s => document.querySelector(s)?.checkVisibility()", SUBMIT)
     return None
 
 
@@ -153,43 +148,50 @@ async def apply(
     La preuve d'envoi est le message de confirmation du site. Tout échec avant le clic
     d'envoi renvoie `failed` (rien n'est parti) ; un envoi sans réponse claire, `needs_review`.
     """
-    stopped = await _openForm(session, page, url)
+    stopped = await _openForm(page, url)
     if stopped is not None:
         return stopped
-    form = page.locator("form").filter(has=page.locator(SUBMIT))
-    if await form.locator("textarea[name^='custom_question_']").count():
+    form = f"form:has({SUBMIT})"
+    if await exists(page, f"{form} textarea[name^='custom_question_']"):
         return ApplyResult("external", "questions du recruteur obligatoires : à faire à la main")
-    await form.locator("#applicant_last_name").fill(lastName)
-    await form.locator("#applicant_first_name").fill(firstName)
-    await form.locator("#applicant_email").fill(email)
-    await form.locator("#applicant_phone").fill(phone)
-    await form.locator("textarea[name='applicant_message']").fill(letter)
-    await form.locator("input[type='file']").set_input_files(cvPdf)
+    await fill(page, f"{form} #applicant_last_name", lastName)
+    await fill(page, f"{form} #applicant_first_name", firstName)
+    await fill(page, f"{form} #applicant_email", email)
+    await fill(page, f"{form} #applicant_phone", phone)
+    await fill(page, f"{form} textarea[name='applicant_message']", letter)
+    await upload(page, f"{form} input[type='file']", cvPdf)
     try:
-        # Le site lit le fichier puis affiche son nom : avant cela, le CV manque à l'envoi.
-        await form.get_by_text(cvPdf.name).first.wait_for(timeout=10_000)
-    except PlaywrightTimeout:
+        await waitFor(
+            page,
+            "([selector, name]) => document.querySelector(selector)?.innerText.includes(name)",
+            [form, cvPdf.name],
+            10,
+        )
+    except TimeoutError:
         return ApplyResult("failed", "CV non chargé dans le formulaire")
     screenshot.parent.mkdir(parents=True, exist_ok=True)
-    await page.screenshot(path=str(screenshot.with_name(f"{screenshot.stem}-form.png")), full_page=True)
+    await capture(page, screenshot.with_name(f"{screenshot.stem}-form.png"))
 
-    await humanClick(session, page, SUBMIT)
-    outcome = page.get_by_text(SENT).or_(page.locator(FAILED))
+    await session.human_click(page, SUBMIT)
     try:
-        await outcome.first.wait_for(timeout=30_000)
-    except PlaywrightTimeout:
-        await page.screenshot(path=str(screenshot), full_page=True)
-        # Formulaire encore là avec un champ en erreur : le site a bloqué l'envoi avant la requête.
-        invalid = await form.locator("[aria-invalid='true']").evaluate_all(
-            "els => els.map(e => e.name || e.id)"
+        await waitFor(
+            page,
+            "([sent, failed]) => document.body.innerText.includes(sent) || document.querySelector(failed)?.checkVisibility()",
+            [SENT, FAILED],
+            30,
+        )
+    except TimeoutError:
+        await capture(page, screenshot)
+        invalid = await page.evaluate(
+            "s => [...document.querySelectorAll(s)].map(e => e.name || e.id)", f"{form} [aria-invalid='true']"
         )
         if invalid:
             return ApplyResult("failed", f"champs refusés par le formulaire : {', '.join(invalid)}")
         return ApplyResult("needs_review", "pas de confirmation du site après l'envoi")
-    await page.screenshot(path=str(screenshot), full_page=True)
-    if await page.get_by_text(SENT).count():
+    await capture(page, screenshot)
+    if await page.evaluate("s => document.body.innerText.includes(s)", SENT):
         return ApplyResult("applied", "confirmée par le site")
-    error = (await page.locator(FAILED).first.inner_text()).strip()
+    error = await page.evaluate("s => document.querySelector(s).innerText.trim()", FAILED)
     if "expirée" in error:
         return ApplyResult("rejected", "offre expirée")
     # Les autres erreurs (limite de candidatures, fichier refusé, erreur technique) arrivent
@@ -203,8 +205,8 @@ async def check(page: Page, offers: list[Offer]) -> list[str]:
         if not offer.onSite:
             continue
         try:
-            stopped = await _openForm(None, page, offer.url)
-        except PlaywrightTimeout:
+            stopped = await _openForm(page, offer.url)
+        except TimeoutError:
             return [f"La bonne alternance, {offer.url} : formulaire introuvable ({SUBMIT})"]
         if stopped is not None:
             continue
@@ -218,7 +220,7 @@ async def check(page: Page, offers: list[Offer]) -> list[str]:
                 "textarea[name='applicant_message']",
                 "input[type='file']",
             )
-            if not await page.locator(selector).count()
+            if not await exists(page, selector)
         ]
         return [f"La bonne alternance, {offer.url} : champs absents {missing}"] if missing else []
     return ["La bonne alternance : aucune candidature simplifiée parmi les 10 premières offres"]
