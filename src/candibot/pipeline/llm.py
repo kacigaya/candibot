@@ -18,7 +18,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from candibot.config import Candidate, Search
+from candibot.core.config import Candidate, Search
 
 # Tout caractère au-delà du latin étendu, hors ponctuation typographique française.
 FOREIGN = re.compile(r"[^\x00-\u024f\u2010-\u2027\u202f\u2030-\u203a\u20ac]")

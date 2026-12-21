@@ -268,8 +268,8 @@ uv run ruff format --check .
 
 ## Limites
 
-- Les sélecteurs HelloWork ont été vérifiés le 22/10/2026. Lancez `uv run candibot check` pour les revérifier. Si le site change, corrigez-les dans [`src/candibot/hellowork.py`](src/candibot/hellowork.py) (recherche et fiches) ou [`src/candibot/application.py`](src/candibot/application.py) (formulaire).
-- Les sélecteurs de La bonne alternance ont été vérifiés le 05/11/2026, sur le site et dans son [code source](https://github.com/mission-apprentissage/labonnealternance). S'il change, corrigez-les dans [`src/candibot/labonnealternance.py`](src/candibot/labonnealternance.py).
+- Les sélecteurs HelloWork ont été vérifiés le 22/10/2026. Lancez `uv run candibot check` pour les revérifier. Si le site change, corrigez-les dans [`src/candibot/sites/hellowork/offers.py`](src/candibot/sites/hellowork/offers.py) (recherche et fiches) ou [`src/candibot/sites/hellowork/application.py`](src/candibot/sites/hellowork/application.py) (formulaire).
+- Les sélecteurs de La bonne alternance ont été vérifiés le 05/11/2026, sur le site et dans son [code source](https://github.com/mission-apprentissage/labonnealternance). S'il change, corrigez-les dans [`src/candibot/sites/labonnealternance.py`](src/candibot/sites/labonnealternance.py).
 - Le contrôle des doublons compare le titre, l'entreprise et le lieu. Les deux sites n'écrivent pas le lieu de la même façon : une offre publiée sur les deux sites peut recevoir deux candidatures. Si vous choisissez les deux sites, relisez les lettres avec `candibot review`.
 - « Mes candidatures » n'affiche pas l'identifiant de l'offre. La correspondance se fait donc sur le titre et l'entreprise d'une même carte. Seule la première page (les plus récentes) est lue.
 

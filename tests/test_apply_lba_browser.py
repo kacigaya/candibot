@@ -1,7 +1,7 @@
 """Parcours `labonnealternance.apply` dans un vrai Chromium, contre une fiche simulée.
 
 Les requêtes sont interceptées : aucun accès réseau. La fiche reprend les sélecteurs
-relevés sur le site le 05/11/2026 (voir labonnealternance.py). Le formulaire s'ouvre
+relevés sur le site le 05/11/2026 (voir sites/labonnealternance.py). Le formulaire s'ouvre
 au clic, affiche le nom du CV chargé, et répond comme le site après l'envoi.
 """
 
@@ -10,7 +10,7 @@ import json
 
 from browser_fixture import simulatedBrowser
 
-from candibot import labonnealternance
+from candibot.sites import labonnealternance
 
 URL = labonnealternance.offerUrl("offres_emploi_lba", "abc123")
 

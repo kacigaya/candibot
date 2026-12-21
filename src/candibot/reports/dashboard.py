@@ -4,12 +4,13 @@ La page contient des données personnelles (offres, candidatures) : elle reste d
 """
 
 from collections import Counter
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from html import escape
+from pathlib import Path
 from sqlite3 import Row
 from zoneinfo import ZoneInfo
 
-from candibot.store import EXCLUDED_REASON, FOLLOW_UP_DAYS
+from candibot.core.store import EXCLUDED_REASON, FOLLOW_UP_DAYS, Store
 
 DAYS = 30  # fenêtre des graphiques par jour
 STALE_DAYS = 2  # le timer lance un passage par jour : au-delà, il est arrêté ou en panne
@@ -345,3 +346,13 @@ def render(offers: list[Row], runs: list[Row], now: datetime) -> str:
 </body>
 </html>
 """
+
+
+def write(store: Store, path: Path) -> None:
+    page = render(store.offers(), store.runs(10), datetime.now(UTC))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Écrit à côté puis remplace : une erreur en cours d'écriture laisse l'ancienne page intacte.
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(page, encoding="utf-8")
+    tmp.replace(path)
+    print(f"tableau de bord écrit dans {path}")

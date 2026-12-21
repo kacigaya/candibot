@@ -8,13 +8,13 @@ candidature est dans `application.py`.
 import html
 import json
 import re
-from dataclasses import dataclass
 from urllib.parse import urlencode
 
 from webskrap.driver.cdp import CDPPage as Page
 from webskrap.driver.cdp_dom import element_action
 
-from candibot.browser import navigate, waitFor
+from candibot.sites.browser import navigate, waitFor
+from candibot.sites.common import Offer, htmlText
 
 BASE = "https://www.hellowork.com"
 # Types de contrat acceptés dans config.toml -> valeur du filtre `c` de la recherche HelloWork.
@@ -35,18 +35,6 @@ CONTRACTS = {
 EXTERNAL = re.compile(r"Postuler sur le site du (recruteur|partenaire)")
 
 
-@dataclass(frozen=True)
-class Offer:
-    id: str
-    url: str
-    title: str
-    company: str
-    location: str
-    description: str
-    onSite: bool  # candidature possible par candibot, sans passer par le site du recruteur
-    site: str = "hellowork"  # clé de config.SITES
-
-
 def searchUrl(query: str, location: str, contracts: tuple[str, ...], page: int) -> str:
     """URL d'une page de résultats. Plusieurs contrats donnent un paramètre `c` répété (OU logique)."""
     params = [("k", query), ("l", location), *(("c", CONTRACTS[c]) for c in contracts), ("p", page)]
@@ -61,15 +49,6 @@ def parseSearch(pageHtml: str) -> list[str]:
     """Identifiants des offres d'une page de résultats, dans l'ordre, sans doublon."""
     ids = re.findall(r'data-id-storage-item-id="(\d+)"', pageHtml)
     return list(dict.fromkeys(ids))
-
-
-def htmlText(fragment: str) -> str:
-    """HTML de description -> texte brut lisible."""
-    fragment = re.sub(r"<br\s*/?>|</p>|</li>|</h\d>", "\n", fragment, flags=re.I)
-    fragment = re.sub(r"<li[^>]*>", "- ", fragment, flags=re.I)
-    fragment = html.unescape(re.sub(r"<[^>]+>", "", fragment))
-    lines = "\n".join(line.strip() for line in fragment.splitlines())
-    return re.sub(r"\n{3,}", "\n\n", lines).strip()
 
 
 def _location(posting: dict) -> str:

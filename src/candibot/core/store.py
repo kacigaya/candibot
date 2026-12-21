@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from difflib import SequenceMatcher
 from pathlib import Path
 
-from candibot.hellowork import Offer
+from candibot.sites.common import Offer
 
 # Cycle de vie d'une offre :
 #   new -> rejected            note trop basse

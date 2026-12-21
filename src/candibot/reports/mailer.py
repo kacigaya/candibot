@@ -6,8 +6,8 @@ import urllib.request
 from sqlite3 import Row
 from urllib.parse import quote
 
-from candibot.config import SITES, Mail
-from candibot.store import EXCLUDED_REASON, FOLLOW_UP_DAYS
+from candibot.core.config import SITES, Mail
+from candibot.core.store import EXCLUDED_REASON, FOLLOW_UP_DAYS
 
 SECTIONS = [
     ("applied", "Candidatures envoyées"),

@@ -8,15 +8,13 @@ import asyncio
 import json
 import re
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
 from pathlib import Path
 
 from webskrap import WebSkrapSession
 from webskrap.driver.cdp import CDPPage as Page
 from webskrap.driver.cdp_dom import Frame, element_action, human_click, query_elements
 
-from candibot import questions
-from candibot.browser import (
+from candibot.sites.browser import (
     capture,
     clickVisible,
     exists,
@@ -27,7 +25,9 @@ from candibot.browser import (
     visibleElements,
     waitFor,
 )
-from candibot.hellowork import BASE, EXTERNAL, dismissCookies, fetchOffer, parseSearch, searchUrl
+from candibot.sites.common import ApplyResult
+from candibot.sites.hellowork import questions
+from candibot.sites.hellowork.offers import BASE, EXTERNAL, dismissCookies, fetchOffer, parseSearch, searchUrl
 
 # Fiche encore en ligne mais offre close : plus de bouton « Postuler ».
 EXPIRED = re.compile(r"offre (n'est plus|a expiré|expirée)|plus disponible", re.I)
@@ -38,12 +38,6 @@ LETTER_MAX = 2900  # au-delà, HelloWork tronque le message au recruteur
 # Étape de validation de l'adresse email : code à 6 chiffres envoyé par HelloWork
 # à la première candidature (création du compte).
 OTP_STEP = re.compile(r"saisissez le code", re.I)
-
-
-@dataclass(frozen=True)
-class ApplyResult:
-    status: str  # applied | needs_review | external | rejected (annonce d'école, offre expirée) | failed
-    detail: str
 
 
 async def openApplication(page: Page) -> None:

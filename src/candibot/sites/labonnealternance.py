@@ -21,9 +21,8 @@ from urllib.parse import urlencode
 from webskrap import WebSkrapSession
 from webskrap.driver.cdp import CDPPage as Page
 
-from candibot.application import ApplyResult
-from candibot.browser import capture, clickVisible, exists, fill, navigate, upload, waitFor
-from candibot.hellowork import Offer, htmlText
+from candibot.sites.browser import capture, clickVisible, exists, fill, navigate, upload, waitFor
+from candibot.sites.common import ApplyResult, Offer, htmlText
 
 SITE = "labonnealternance"
 API = "https://api.apprentissage.beta.gouv.fr/api"

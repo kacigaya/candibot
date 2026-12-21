@@ -1,7 +1,7 @@
 """Parcours `application.apply` dans un vrai Chromium, contre des pages HelloWork simulées.
 
 Les requêtes vers hellowork.com sont interceptées : aucun accès réseau. Le
-formulaire reprend les sélecteurs relevés sur le site (voir application.py).
+formulaire reprend les sélecteurs relevés sur le site (voir sites/hellowork/application.py).
 """
 
 import asyncio
@@ -9,8 +9,8 @@ from urllib.parse import urlparse
 
 from browser_fixture import simulatedBrowser
 
-from candibot import application, hellowork
-from candibot.questions import Answers
+from candibot.sites.hellowork import application, offers
+from candibot.sites.hellowork.questions import Answers
 
 TITLE, COMPANY = "Chargé de Communication H/F", "ACME"
 ANSWERS = Answers("Madame", "immédiate", 1867.02, "100 % du SMIC", "06 12 34 56 78")
@@ -67,7 +67,7 @@ def runApply(tmp_path, *, offerHtml: str, listedAfterReads: int = 1):
             return await application.apply(
                 session,
                 page,
-                hellowork.offerUrl("1"),
+                offers.offerUrl("1"),
                 title=TITLE,
                 company=COMPANY,
                 firstName="Maxime",
@@ -178,7 +178,7 @@ def testOverlayPreventsApplyClick():
 
     async def main():
         async with simulatedBrowser(lambda request: html) as (_, page):
-            await page.goto(hellowork.offerUrl("1"), wait_until="load", timeout_s=5)
+            await page.goto(offers.offerUrl("1"), wait_until="load", timeout_s=5)
             with pytest.raises(WebSkrapError, match="covers"):
                 await application.openApplication(page)
             assert await page.evaluate("document.title") == ""
@@ -190,8 +190,9 @@ def testBlockedSearchStopsCollection(monkeypatch):
     import pytest
     from webskrap import ErrorCode, WebSkrapError
 
-    from candibot import browser, cli
-    from candibot.config import Search
+    from candibot.core.config import Search
+    from candibot.pipeline import collection
+    from candibot.sites import browser
 
     async def blocked(page, events, response, **options):
         assert options["solve_cloudflare"] is True
@@ -204,6 +205,6 @@ def testBlockedSearchStopsCollection(monkeypatch):
             search = Search(["x"], "Paris", ("CDI",), 1, 7, 1, 1, (0, 0), ())
             cfg = type("Config", (), {"search": search})()
             with pytest.raises(WebSkrapError, match="Cloudflare"):
-                await cli.collect(page, cfg, None)
+                await collection.collect(page, cfg, None)
 
     asyncio.run(main())

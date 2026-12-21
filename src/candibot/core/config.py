@@ -3,9 +3,9 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from candibot.hellowork import CONTRACTS
-from candibot.labonnealternance import ROME
-from candibot.questions import Answers
+from candibot.sites.hellowork.offers import CONTRACTS
+from candibot.sites.hellowork.questions import Answers
+from candibot.sites.labonnealternance import ROME
 
 # Sites de recherche acceptés dans `search.sites` -> nom affiché.
 SITES = {"hellowork": "HelloWork", "labonnealternance": "La bonne alternance"}
@@ -30,7 +30,7 @@ class Candidate:
 class Search:
     queries: list[str]
     location: str
-    contracts: tuple[str, ...]  # clés de hellowork.CONTRACTS, ex. ("CDI", "CDD")
+    contracts: tuple[str, ...]  # clés de sites.hellowork.offers.CONTRACTS, ex. ("CDI", "CDD")
     pages: int
     minScore: int
     maxScored: int
