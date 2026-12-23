@@ -273,11 +273,13 @@ def testExclusionIsCaseInsensitiveSubstring():
 
 def testRenderCountsExcludedOffersWithoutListingThem(tmp_path):
     store = Store(tmp_path / "db.sqlite")
-    store.add(offers.parseOffer("1", offerPage()))
+    offer = offers.parseOffer("1", offerPage())
+    store.add(offer)
     store.scored("1", 0, EXCLUDED_REASON, "", minScore=7)
     _, body, html = mailer.recap(store.since("2000-01-01"), sent=False)
     for version in (body, html):
-        assert "1 offre écartée, dont 1 organisme de formation." in version and "http" not in version
+        assert "1 offre écartée, dont 1 organisme de formation." in version
+        assert offer.title not in version and offer.url not in version
     store.close()
 
 

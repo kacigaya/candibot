@@ -38,6 +38,7 @@ SECTIONS = [
 ]
 ACTIONS = ("needs_review", "external", "follow_up")
 
+INTER = "https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap"
 LOGO = Path(__file__).with_name("logo.png")
 MUTED = "color:#52514e;font-size:13px"
 LINK = "color:#047857;font-size:15px;font-weight:600"
@@ -54,13 +55,18 @@ def _summary(row: Row) -> str:
 
 
 def _page(content: str) -> str:
-    """Page HTML d'un email. Styles en ligne : des messageries retirent les feuilles de style."""
+    """Page HTML d'un email. Styles en ligne : des messageries retirent les feuilles de style.
+
+    Inter vient de Google Fonts. Une messagerie qui bloque les polices web, comme Gmail, affiche Inter
+    seulement si elle est installée, sinon la police du système.
+    """
     return (
         '<!doctype html><html lang="fr"><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width, initial-scale=1"></head>'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        f'<style>@import url("{INTER}") screen;</style></head>'
         '<body style="margin:0;background:#ffffff">'
         '<div style="max-width:600px;margin:0 auto;padding:20px 16px;color:#0b0b0b;overflow-wrap:anywhere;'
-        'font:14px/1.5 system-ui,-apple-system,Segoe UI,Arial,sans-serif">'
+        'font:14px/1.5 Inter,system-ui,-apple-system,Segoe UI,Arial,sans-serif">'
         '<p style="margin:0 0 18px;font-size:15px;font-weight:600">'
         '<img src="cid:logo" alt="" width="40" height="40" '
         'style="vertical-align:middle;margin-right:10px;border-radius:6px">candibot</p>'
