@@ -111,11 +111,10 @@ def answer(label: str, options: list[tuple[str, str]] | None, answers: Answers) 
         if _PHONE.search(label):
             return "".join(answers.phone.split()) or None
         if _EXPERIENCE.search(label):
-            # Premier domaine de la config cité par la question ; aucun : la question reste vide.
-            years = next(
-                (y for domain, y in answers.experience if domain.casefold() in label.casefold()), None
-            )
-            return None if years is None else str(years)
+            # Premier domaine cité par la question ; aucun : la question reste vide.
+            text = label.casefold()
+            cited = [(text.find(domain.casefold()), y) for domain, y in answers.experience if domain.casefold() in text]
+            return str(min(cited)[1]) if cited else None
         return None
     choices = [(value, _norm(text)) for value, text in options if value]
     if _CIVILITY.search(label):
