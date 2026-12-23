@@ -113,7 +113,11 @@ def answer(label: str, options: list[tuple[str, str]] | None, answers: Answers) 
         if _EXPERIENCE.search(label):
             # Premier domaine cité par la question ; aucun : la question reste vide.
             text = label.casefold()
-            cited = [(text.find(domain.casefold()), y) for domain, y in answers.experience if domain.casefold() in text]
+            cited = [
+                (text.find(domain.casefold()), y)
+                for domain, y in answers.experience
+                if domain.casefold() in text
+            ]
             return str(min(cited)[1]) if cited else None
         return None
     choices = [(value, _norm(text)) for value, text in options if value]
