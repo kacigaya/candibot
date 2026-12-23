@@ -40,6 +40,11 @@ LETTER_MAX = 2900  # au-delà, HelloWork tronque le message au recruteur
 # Étape de validation de l'adresse email : code à 6 chiffres envoyé par HelloWork
 # à la première candidature (création du compte).
 OTP_STEP = re.compile(r"saisissez le code", re.I)
+FAILED_CARD = re.compile(r"^\s*en erreur\s*$", re.I | re.M)
+ALREADY_SENT = re.compile(r"vous avez déjà postulé à cette offre", re.I)
+STEP_BUTTON = f"{APPLY} button[type=submit], {APPLY} button[data-cy='submitButton']"
+STEP_READY = f"""s => !document.querySelector('{APPLY}')
+  || [...document.querySelectorAll(s)].some(e => e.checkVisibility())"""
 
 
 # Boutons flottants « Analyser mon CV / Résumer l'offre », fixés en bas à droite : ils recouvrent
@@ -63,13 +68,16 @@ async def openApplication(page: Page) -> None:
 
 
 async def _answerQuestions(page: Page, submit, answers: questions.Answers) -> str | None:
-    """Répond aux questions obligatoires vides du formulaire de `submit`.
+    """Répond aux questions obligatoires vides du formulaire de `submit`, et au téléphone : HelloWork
+    l'exige parfois dans une étape à part sans le marquer obligatoire, et réaffiche l'étape s'il manque.
 
     Renvoie le libellé de la question si elle trahit une annonce d'école, sinon None.
     Les questions inconnues restent vides : `_blockingFields` les signalera.
     """
     fields = await submit.call(
-        """function () { const b = this; return b.form ? [...b.form.elements].filter(e => e.required && e.offsetParent !== null
+        """function () { const b = this;
+            const phone = e => /t[ée]l[ée]phone/i.test(`${e.labels?.[0]?.innerText || ''} ${e.placeholder || ''}`);
+            return b.form ? [...b.form.elements].filter(e => (e.required || phone(e)) && e.offsetParent !== null
                 && !e.value && (e.tagName === 'SELECT' || ['text', 'number', 'tel'].includes(e.type)))
             .map(e => ({
                 name: e.name,
@@ -221,18 +229,19 @@ class SessionExpired(RuntimeError):
     pass
 
 
-async def myApplications(page: Page) -> list[str]:
-    """Texte de chaque carte de la page « Mes candidatures » (première page, les plus récentes)."""
+async def myApplications(page: Page) -> dict[str, str]:
+    """Cartes de « Mes candidatures » (première page, les 10 plus récentes) : lien de détail, propre à
+    chaque candidature, et texte."""
     await navigate(page, MY_APPLICATIONS)
     if not await page.evaluate("location.pathname.endsWith('/candidat/mes-candidatures.html')"):
         url = await page.evaluate("location.href")
         raise SessionExpired(f"« Mes candidatures » inaccessible (session HelloWork expirée ?) : {url}")
     return await page.evaluate(
-        """[...document.querySelectorAll("a[href*='/candidat/mes-candidatures/']")].map(a => {
+        """Object.fromEntries([...document.querySelectorAll("a[href*='/candidat/mes-candidatures/']")].map(a => {
             let card = a;
             while (card.parentElement && card.innerText.trim().length < 40) card = card.parentElement;
-            return card.innerText;
-        })""",
+            return [a.getAttribute('href'), card.innerText];
+        }))""",
     )
 
 
@@ -255,8 +264,10 @@ async def apply(
 ) -> ApplyResult:
     """Remplit et soumet le formulaire HelloWork, étape par étape.
 
-    La preuve d'envoi est la présence de l'offre dans « Mes candidatures » :
-    vérifiée avant (jamais deux candidatures à la même offre) et après l'envoi.
+    La preuve d'envoi est une nouvelle carte au même titre et à la même entreprise dans
+    « Mes candidatures ». Une entreprise publie parfois plusieurs offres au même titre :
+    une carte déjà présente ne suffit pas. Une carte « En erreur » n'a pas abouti. HelloWork refuse une deuxième candidature à la
+    même offre (« Vous avez déjà postulé à cette offre »), ce qui donne aussi `applied`.
     S'arrête en `needs_review` dès qu'une étape contient un champ obligatoire
     inconnu ou que l'envoi n'est pas vérifiable : mieux vaut une candidature à
     finir à la main qu'une candidature envoyée incomplète ou en double.
@@ -269,10 +280,9 @@ async def apply(
             "needs_review", f"lettre de {len(letter)} caractères, HelloWork coupe à {LETTER_MAX}"
         )
     try:
-        if isListed(await myApplications(page), title, company):
-            return ApplyResult("applied", "déjà dans « Mes candidatures », rien de renvoyé")
+        before = set(await myApplications(page))
     except SessionExpired:
-        pass  # pas encore de compte connecté : la première candidature le créera
+        before = set()  # pas encore de compte connecté : la première candidature le créera
 
     await navigate(page, url)
     await dismissCookies(page)
@@ -317,7 +327,7 @@ async def apply(
         for step in range(1, maxSteps + 1):
             await hideCoach(page)
             # Chaque étape a son bouton (« Continuer », « Postuler », « Envoyer ma candidature »).
-            selector = f"{APPLY} button[type=submit]"
+            selector = STEP_BUTTON
             async with visibleElements(page, selector) as buttons:
                 if not buttons:
                     break
@@ -336,7 +346,11 @@ async def apply(
                 clicked = step
                 await clickUncovered(human_click, submit, description=selector, timeout_s=15)
             await settleForm(page)
+            with contextlib.suppress(TimeoutError):
+                await waitFor(page, STEP_READY, STEP_BUTTON, 10)
             await capture(page, shot(f"etape{step}-apres"))
+            if ALREADY_SENT.search(await page.evaluate("document.body.innerText")):
+                return ApplyResult("applied", "HelloWork : « Vous avez déjà postulé à cette offre »")
             # Page entière : après l'envoi, HelloWork quitte la fiche et la zone n'existe plus.
             if OTP_STEP.search(await page.evaluate("document.body.innerText")):
                 screenshot.with_suffix(".html").write_text(
@@ -355,7 +369,13 @@ async def apply(
         for attempt in range(2):
             if attempt:
                 await asyncio.sleep(LIST_DELAY_MS / 1000)
-            if isListed(await myApplications(page), title, company):
+            cards = await myApplications(page)
+            new = [text for link, text in cards.items() if link not in before]
+            if FAILED_CARD.search("\n".join(card for card in new if isListed([card], title, company))):
+                return ApplyResult(
+                    "needs_review", "« En erreur » dans « Mes candidatures » : voir son détail"
+                )
+            if isListed(new, title, company):
                 return ApplyResult("applied", f"vérifiée dans « Mes candidatures » après {clicked} étape(s)")
     except Exception as exc:
         if not clicked:

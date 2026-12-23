@@ -135,6 +135,22 @@ def load(path: Path) -> Config:
     gluetun = raw.get("browser", {}).get("gluetun", False)
     if not isinstance(gluetun, bool):
         raise SystemExit("browser.gluetun doit être un booléen")
+    experience = a.get("experience", {})
+    if not isinstance(experience, dict) or not all(
+        isinstance(y, int) and not isinstance(y, bool) and y >= 0 for y in experience.values()
+    ):
+        raise SystemExit(
+            "answers.experience doit associer des domaines à des nombres d'années entiers, ex. restauration = 2"
+        )
+    experience = tuple(experience.items())
+    custom = a.get("questions", {})
+    if not isinstance(custom, dict) or not all(
+        part.strip() and isinstance(reply, str) and reply.strip() for part, reply in custom.items()
+    ):
+        raise SystemExit(
+            'answers.questions doit associer des parties de question à des réponses, ex. "managé des équipes" = "Oui"'
+        )
+    custom = tuple((part, reply.strip()) for part, reply in custom.items())
     return Config(
         gluetun=gluetun,
         answers=Answers(
@@ -143,6 +159,9 @@ def load(path: Path) -> Config:
             salaryMonthly=float(a.get("salary_monthly", 0)),
             salaryText=a.get("salary_text", ""),
             phone=a.get("phone", "").strip(),
+            experience=experience,
+            commute=a.get("commute", "").strip(),
+            custom=custom,
         ),
         root=root,
         candidate=Candidate(

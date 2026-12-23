@@ -15,6 +15,7 @@ CONSTANT = re.compile(r"_?[A-Z][A-Z0-9_]*")
 # Noms imposés par du code externe.
 EXTERNAL = {
     "tmp_path",  # fixture pytest
+    "new_page",  # méthode de WebSkrapSession
 }
 
 

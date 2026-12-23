@@ -25,7 +25,7 @@
 - Note chaque offre sur 10 par rapport à votre CV avec l'agent de votre choix (`llm.agent`) : un modèle gratuit d'OpenCode, Claude Code ou Codex, isolé dans bubblewrap
 - Rédige un message de 120 à 200 mots au recruteur, à partir des seuls faits de votre CV
 - Remplit et envoie le formulaire HelloWork étape par étape, avec des mouvements de souris humains, le formulaire « Postuler sur Indeed », ou le formulaire « Candidature simplifiée » de La bonne alternance (seulement avec `--send`)
-- Consulte la page « Mes candidatures » avant et après chaque envoi, pour ne jamais postuler deux fois
+- Compare « Mes candidatures » avant et après chaque envoi pour confirmer la candidature, et s'appuie sur le refus de HelloWork pour ne jamais postuler deux fois à la même offre
 - Répond aux questions courantes des recruteurs : civilité, disponibilité, salaire et téléphone
 - Envoie par email une confirmation par candidature et un récapitulatif du passage, via [AgentMail](https://docs.agentmail.to)
 - Note aussi les offres à faire à la main et rédige leur lettre
@@ -138,7 +138,7 @@ Indeed a son propre navigateur et son propre profil, `data/browser-indeed/`. Clo
 
 Le compte reste connecté grâce au profil `data/browser-indeed/`. Si la session expire, `run` saute Indeed et le signale dans le journal : relancez `candibot login`. Indeed utilise le CV déjà enregistré dans le compte, ou envoie `candidate.cv_pdf` s'il n'y en a pas. Les offres sans « Postuler sur Indeed » passent en `external`.
 
-Le formulaire avance d'étape en étape : coordonnées, lieu, CV, questions du recruteur, puis relecture. Une question obligatoire sans réponse connue (par exemple les années d'expérience) arrête l'offre en `needs_review`, sans envoi. La preuve d'envoi est la présence de l'offre dans « Mes emplois » (`myjobs.indeed.com/applied`), vérifiée avant et après l'envoi.
+Le formulaire avance d'étape en étape : coordonnées, lieu, CV, questions du recruteur, puis relecture. Si Indeed ajoute un reCAPTCHA à la visite, WebSkrap coche la case (`solve_recaptcha=True`). Si Google demande ensuite un test d'images, l'offre passe en `needs_review`. Une question obligatoire sans réponse connue (par exemple les années d'expérience) arrête l'offre en `needs_review`, sans envoi. La preuve d'envoi est la présence de l'offre dans « Mes emplois » (`myjobs.indeed.com/applied`), vérifiée avant et après l'envoi.
 
 ### Première candidature
 
@@ -194,7 +194,7 @@ Le fichier d'identifiants est en lecture seule : l'agent ne peut pas y écrire u
 
 ### Questions des recruteurs
 
-Certaines offres posent des questions après l'identité et le CV. La section `[answers]` fournit les réponses : civilité, disponibilité, salaire visé et téléphone. La tranche de salaire est choisie par calcul, en mensuel ou en annuel. Une question qui propose de « rejoindre le CFA », d'« intégrer notre formation » ou qui demande « Quel campus souhaitez-vous intégrer ? » révèle une annonce d'école : l'offre passe en `rejected`. Toute autre question obligatoire laisse l'offre en `needs_review`.
+Certaines offres posent des questions après l'identité et le CV. La section `[answers]` fournit les réponses : civilité, disponibilité, salaire visé, téléphone, trajet domicile-travail (`commute`) et années d'expérience par domaine (`[answers.experience]`, ex. `restauration = 2`). `[answers.questions]` répond aux autres questions, sur une partie de leur texte : `"managé des équipes" = "Oui"`. Seules les questions obligatoires reçoivent une réponse. Sur Indeed, la case « Approuver » d'un avis de confidentialité est cochée, comme les CGU de HelloWork. La tranche de salaire est choisie par calcul, en mensuel ou en annuel. Une question qui propose de « rejoindre le CFA », d'« intégrer notre formation » ou qui demande « Quel campus souhaitez-vous intégrer ? » révèle une annonce d'école : l'offre passe en `rejected`. Toute autre question obligatoire laisse l'offre en `needs_review`.
 
 ### Doublons
 
@@ -290,7 +290,7 @@ uv run ruff format --check .
 - Indeed est derrière Cloudflare, et l'accès depuis un serveur est intermittent. Un blocage saute Indeed pour ce passage, sans arrêter les autres sites.
 - Indeed : le filtre de contrat n'a pas de paramètre d'URL connu. La recherche n'est donc pas filtrée sur `search.contracts`, et la notation écarte les autres contrats. La lettre n'est pas jointe : Indeed la propose en document facultatif, que candibot n'ajoute pas encore.
 - Le contrôle des doublons compare le titre, l'entreprise et le lieu. Les deux sites n'écrivent pas le lieu de la même façon : une offre publiée sur les deux sites peut recevoir deux candidatures. Si vous choisissez les deux sites, relisez les lettres avec `candibot review`.
-- « Mes candidatures » n'affiche pas l'identifiant de l'offre. La correspondance se fait donc sur le titre et l'entreprise d'une même carte. Seule la première page (les plus récentes) est lue.
+- « Mes candidatures » n'affiche pas l'identifiant de l'offre. La correspondance se fait donc sur le titre et l'entreprise d'une même carte, et une candidature est confirmée si une nouvelle carte apparaît. Une carte « En erreur » (par exemple « déjà postulé via une autre plateforme ») donne `needs_review`. Seule la première page (les plus récentes) est lue.
 
 ## Avertissement
 

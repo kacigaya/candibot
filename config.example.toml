@@ -61,6 +61,21 @@ salary_text = ""            # ex. "100 % du SMIC"
 # Obligatoire avec La bonne alternance, dont le formulaire l'exige.
 phone = ""                  # ex. "06 12 34 56 78"
 
+# Indeed : « Êtes-vous en mesure de faire le trajet… ? » (début de l'option choisie). Vide : sans réponse.
+commute = ""                # ex. "Oui, je peux faire le trajet"
+
+[answers.questions]
+# Autres questions : partie de la question -> réponse (option qui commence par la réponse, ou texte
+# à saisir ; une date en JJ/MM/AAAA). Comparaison sans casse ni accents.
+# "managé des équipes" = "Oui"
+# "à partir de quand" = "22/12/2026"
+
+[answers.experience]
+# « De combien d'années d'expérience en … disposez-vous ? » : années pour le premier domaine cité
+# par la question. Domaine absent : la question reste sans réponse et l'offre passe en needs_review.
+# restauration = 2
+# management = 2
+
 [llm]
 # Agent qui note les offres et rédige les lettres : "opencode", "claude" (Claude Code)
 # ou "codex". Il doit être installé et connecté sur cette machine.
