@@ -97,8 +97,9 @@ COMBOS = """() => [...document.querySelectorAll('main div[tabindex][aria-labelle
   .filter(e => e.checkVisibility() && e.id)
   .map(e => ({selector: '#' + CSS.escape(e.id), value: e.innerText.trim(),
     label: (document.getElementById(e.getAttribute('aria-labelledby').split(' ')[0])?.innerText || '').trim()}))"""
-OPTIONS = """() => [...document.querySelectorAll('[role=option]')].filter(o => o.checkVisibility())
-  .map((o, i) => { o.dataset.candibotOption = i; return [`[data-candibot-option="${i}"]`, o.innerText.trim()] })"""
+OPTIONS = """() => { document.querySelectorAll('[data-candibot-option]').forEach(o => delete o.dataset.candibotOption);
+  return [...document.querySelectorAll('[role=option]')].filter(o => o.checkVisibility())
+  .map((o, i) => { o.dataset.candibotOption = i; return [`[data-candibot-option="${i}"]`, o.innerText.trim()] }) }"""
 
 
 def _question(label: str) -> str:
