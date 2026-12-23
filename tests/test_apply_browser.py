@@ -5,6 +5,7 @@ formulaire reprend les sélecteurs relevés sur le site (voir sites/hellowork/ap
 """
 
 import asyncio
+import dataclasses
 from urllib.parse import urlparse
 
 from browser_fixture import simulatedBrowser
@@ -39,7 +40,7 @@ CARD = (
 )
 
 
-def runApply(tmp_path, *, offerHtml: str, listedAfterReads: int = 1):
+def runApply(tmp_path, *, offerHtml: str, listedAfterReads: int = 1, sameTitle: int = 0):
     """Lance `apply` sur l'offre simulée. Renvoie le résultat et les envois reçus.
 
     `listedAfterReads` : nombre de lectures de « Mes candidatures » après l'envoi
@@ -57,7 +58,7 @@ def runApply(tmp_path, *, offerHtml: str, listedAfterReads: int = 1):
         if path.endswith("/mes-candidatures.html"):
             reads += bool(posts)
             listed = posts and reads >= listedAfterReads
-            return f"<html><body>{CARD if listed else ''}</body></html>"
+            return f"<html><body>{CARD * (sameTitle + bool(listed))}</body></html>"
         if path.startswith("/fr-fr/emplois/"):
             return offerHtml
         return None
@@ -101,7 +102,7 @@ def testApplyAnswersPhoneAndWaitsForLateListing(tmp_path, monkeypatch):
     extra = '<label for="t">Téléphone</label><input id="t" type="tel" name="sav2_field1" required>'
     result, posts = runApply(tmp_path, offerHtml=OFFER.replace("{extra}", extra), listedAfterReads=2)
     assert result.status == "applied", result.detail
-    assert "sav2_field1=06+12+34+56+78" in posts[0]
+    assert "sav2_field1=0612345678" in posts[0]
 
 
 def testApplyStopsOnUnknownRequiredField(tmp_path):
@@ -209,6 +210,58 @@ def testApplyCapturesTheBlockingOverlayBeforeSending(tmp_path):
         runApply(tmp_path, offerHtml=offer.replace("</body>", overlay + "</body>"))
     assert "covers the click point" in repr(error.value)
     assert (tmp_path / "1.png").is_file()
+
+
+def testApplyWaitsForALateQuestionStep(tmp_path, monkeypatch):
+    async def noSettle(page):
+        pass
+
+    monkeypatch.setattr(application, "settleForm", noSettle)
+    late = """<script>document.querySelector('form').addEventListener('submit', event => {
+      if (document.querySelector('[name=permis]')) return;
+      event.preventDefault();
+      const button = document.querySelector('[data-cy=submitButton]');
+      button.hidden = true;
+      button.removeAttribute('type');
+      setTimeout(() => {
+        button.insertAdjacentHTML('beforebegin', '<label for="p">Possédez-vous le permis B ? *</label>'
+          + '<select id="p" name="permis" required><option value="">Choisir</option><option>Oui</option></select>');
+        button.hidden = false;
+      }, 1500);
+    })</script>"""
+    monkeypatch.setitem(globals(), "ANSWERS", dataclasses.replace(ANSWERS, custom=(("permis b", "Oui"),)))
+    offer = OFFER.replace("{extra}", "").replace("</body>", late + "</body>")
+    result, posts = runApply(tmp_path, offerHtml=offer)
+    assert result.status == "applied", result.detail
+    assert "permis=Oui" in posts[0]
+
+
+def testApplySendsAnotherOfferWithTheSameTitle(tmp_path, monkeypatch):
+    monkeypatch.setattr(application, "LIST_DELAY_MS", 0)
+    result, posts = runApply(tmp_path, offerHtml=OFFER.replace("{extra}", ""), sameTitle=1)
+    assert result.status == "applied" and len(posts) == 1
+    result, posts = runApply(
+        tmp_path, offerHtml=OFFER.replace("{extra}", ""), sameTitle=1, listedAfterReads=99
+    )
+    assert result.status == "needs_review" and len(posts) == 1
+
+
+def testApplyFillsAPhoneFieldNotMarkedRequired(tmp_path):
+    extra = '<label for="t">Téléphone</label><input id="t" name="Phone" type="text" maxlength="10" placeholder="Votre téléphone">'
+    result, posts = runApply(tmp_path, offerHtml=OFFER.replace("{extra}", extra))
+    assert result.status == "applied", result.detail
+    assert "Phone=0612345678" in posts[0]
+
+
+def testApplyReadsAlreadySentMessage(tmp_path):
+    late = """<script>document.querySelector('form').addEventListener('submit', event => {
+      event.preventDefault();
+      document.body.innerHTML = 'Vous avez déjà postulé à cette offre. Nous ne pouvons pas la transmettre.';
+    })</script>"""
+    offer = OFFER.replace("{extra}", "").replace("</body>", late + "</body>")
+    result, posts = runApply(tmp_path, offerHtml=offer, listedAfterReads=99)
+    assert result.status == "applied" and "déjà postulé" in result.detail
+    assert posts == []
 
 
 def testOverlayPreventsApplyClick():

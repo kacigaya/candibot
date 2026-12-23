@@ -152,6 +152,14 @@ def testCollectIndeedSkipsSignedOutOrBlockedSite(monkeypatch):
     monkeypatch.setattr(collection, "collect", blocked)
     assert asyncio.run(collection.collectIndeed(None, None, None)) == 0
 
+    async def emptyResponse(page):
+        raise WebSkrapError(
+            "net::ERR_EMPTY_RESPONSE at https://myjobs.indeed.com/applied", code=ErrorCode.NAVIGATION
+        )
+
+    monkeypatch.setattr(collection.indeedApplication, "signedIn", emptyResponse)
+    assert asyncio.run(collection.collectIndeed(None, None, None)) == 0
+
 
 def testIndeedBrowserUsesOwnProfileAndAProxyFromEnv(tmp_path, monkeypatch):
     from test_candibot import writeConfig
@@ -165,6 +173,45 @@ def testIndeedBrowserUsesOwnProfileAndAProxyFromEnv(tmp_path, monkeypatch):
     monkeypatch.setenv("PROXIES", "http://client-pays-fr:mot%2Fpasse@proxy.example:6060, ")
     config = runner.indeedConfig(cfg)
     assert config.user_data_dir == tmp_path / "data" / "browser-indeed"
+    assert config.geoip and config.profile_mode == "locale"
     assert config.proxy.server == "http://proxy.example:6060"
     assert (config.proxy.username, config.proxy.password) == ("client-pays-fr", "mot/passe")
     assert runner.browserConfig(cfg).proxy is None
+
+
+def testOpenPageRetriesNetworkErrorsWithAFreshConfig(monkeypatch):
+    import pytest
+    from webskrap import ErrorCode, WebSkrapError
+
+    from candibot.pipeline import runner
+
+    configs = []
+
+    class Session:
+        async def new_page(self):
+            return "onglet"
+
+    class Client:
+        failures = 2
+        code = ErrorCode.NAVIGATION
+
+        async def session(self, name, *, config):
+            configs.append(config)
+            if len(configs) <= self.failures:
+                raise WebSkrapError("geoip lookup failed: URLError", code=self.code)
+            return Session()
+
+    monkeypatch.setattr(runner, "LAUNCH_RETRY_S", 0)
+    client = Client()
+    proxies = iter("abcdef")
+    assert asyncio.run(runner.openPage(client, "indeed", lambda: next(proxies)))[1] == "onglet"
+    assert configs == ["a", "b", "c"]
+    configs.clear()
+    client.failures = 3
+    with pytest.raises(WebSkrapError):
+        asyncio.run(runner.openPage(client, "indeed", lambda: next(proxies)))
+    configs.clear()
+    client.code = ErrorCode.USAGE
+    with pytest.raises(WebSkrapError):
+        asyncio.run(runner.openPage(client, "indeed", lambda: "x"))
+    assert len(configs) == 1

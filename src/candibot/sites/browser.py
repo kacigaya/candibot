@@ -15,6 +15,7 @@ from webskrap.driver.cdp_dom import Frame, element_action, human_click, query_el
 from webskrap.driver.polling import poll
 
 SOLVE_CLOUDFLARE = True
+SOLVE_RECAPTCHA = True
 
 
 async def navigate(page: CDPPage, url: str) -> None:
@@ -29,6 +30,7 @@ async def navigate(page: CDPPage, url: str) -> None:
             wait_until="domcontentloaded",
             deadline=deadline,
             solve_cloudflare=SOLVE_CLOUDFLARE,
+            solve_recaptcha=SOLVE_RECAPTCHA,
         )
         status = response_status(response)
         await raise_for_challenge(
@@ -36,7 +38,7 @@ async def navigate(page: CDPPage, url: str) -> None:
             response_headers(response),
             status,
             deadline=deadline,
-            solving={"solve_cloudflare": SOLVE_CLOUDFLARE},
+            solving={"solve_cloudflare": SOLVE_CLOUDFLARE, "solve_recaptcha": SOLVE_RECAPTCHA},
         )
         if status and status >= 400:
             raise WebSkrapError(f"HTTP {status} sur {url}", code=ErrorCode.NAVIGATION)

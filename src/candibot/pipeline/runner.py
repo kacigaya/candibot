@@ -1,11 +1,13 @@
 """Passage complet (collecte, notation, envoi, récapitulatif) et vérification des sites."""
 
+import asyncio
 import os
 import random
+from dataclasses import replace
 from datetime import UTC, datetime
 from urllib.parse import unquote, urlsplit
 
-from webskrap import ProxyConfig, SessionConfig, WebSkrapClient, WebSkrapError
+from webskrap import ErrorCode, ProxyConfig, SessionConfig, WebSkrapClient, WebSkrapError
 
 from candibot.core.config import Config
 from candibot.core.log import log
@@ -20,6 +22,7 @@ from candibot.sites.hellowork import application, offers
 from candibot.sites.indeed import application as indeedApplication
 from candibot.sites.indeed import offers as indeedOffers
 
+LAUNCH_RETRY_S = 20
 ALERT_AFTER = 3  # passages en échec d'affilée avant l'email d'alerte
 
 
@@ -62,9 +65,13 @@ def alert(cfg: Config, store: Store, started: str, problem: str | None) -> None:
 def browserConfig(cfg: Config) -> SessionConfig:
     return SessionConfig(
         solve_cloudflare=True,
+        solve_recaptcha=True,
         channel="chromium",
         headless=True,
         virtual_display=True,
+        # Fuseau horaire et langue de l'IP de sortie (mode « locale ») : un navigateur en UTC et en
+        # anglais derrière une IP française est un écart que Cloudflare relève.
+        geoip=True,
         # Profil persistant : cookies et compte HelloWork conservés d'un passage à l'autre.
         user_data_dir=cfg.dataDir / "browser",
     )
@@ -83,7 +90,8 @@ def proxyFromUrl(url: str) -> ProxyConfig:
 
 def indeedConfig(cfg: Config) -> SessionConfig:
     """Navigateur d'Indeed : profil à part (compte Indeed) et, si `PROXIES` est défini dans .env, un
-    proxy résidentiel tiré au hasard pour le passage. Cloudflare bloque souvent les IP de serveur."""
+    proxy résidentiel tiré au hasard pour le passage. Cloudflare bloque souvent les IP de serveur.
+    `geoip` (hérité de `browserConfig`) suit l'IP du proxy."""
     urls = [url for url in os.environ.get("PROXIES", "").split(",") if url.strip()]
     return browserConfig(cfg).model_copy(
         update={
@@ -93,9 +101,22 @@ def indeedConfig(cfg: Config) -> SessionConfig:
     )
 
 
+async def openPage(client: WebSkrapClient, name: str, config, attempts: int = 3):
+    """Ouvre la session `name` et un onglet. `config` est appelé à chaque essai : un proxy en panne
+    est remplacé, et une coupure du VPN a le temps de se rétablir."""
+    for attempt in range(1, attempts + 1):
+        try:
+            session = await client.session(name, config=config())
+            return session, await session.new_page()
+        except WebSkrapError as exc:
+            if exc.code != ErrorCode.NAVIGATION or attempt == attempts:
+                raise
+            log(f"{name} : réseau indisponible, nouvel essai ({str(exc).splitlines()[0]})")
+            await asyncio.sleep(LAUNCH_RETRY_S)
+
+
 async def indeedPage(client: WebSkrapClient, cfg: Config):
-    session = await client.session("indeed", config=indeedConfig(cfg))
-    return session, await session.new_page()
+    return await openPage(client, "indeed", lambda: indeedConfig(cfg))
 
 
 async def check(cfg: Config) -> bool:
@@ -156,9 +177,15 @@ async def run(cfg: Config, send: bool, waitCode: bool = False) -> None:
     try:
         async with WebSkrapClient(default_config=browserConfig(cfg)) as client:
             # Profil persistant : cookies et historique d'envoi conservés. Indeed a son propre navigateur.
-            session = await client.session("hellowork")
-            page = await session.new_page()
-            indeed = await indeedPage(client, cfg) if indeedOffers.SITE in cfg.search.sites else None
+            session, page = await openPage(client, "hellowork", lambda: browserConfig(cfg))
+            indeed = None
+            if indeedOffers.SITE in cfg.search.sites:
+                try:
+                    indeed = await indeedPage(client, cfg)
+                except WebSkrapError as exc:
+                    log(f"Indeed : navigateur indisponible, site sauté ({str(exc).splitlines()[0]})")
+                    sites = tuple(site for site in cfg.search.sites if site != indeedOffers.SITE)
+                    cfg = replace(cfg, search=replace(cfg.search, sites=sites))
             found = 0
             if "hellowork" in cfg.search.sites:
                 await navigate(page, offers.BASE + "/fr-fr/")

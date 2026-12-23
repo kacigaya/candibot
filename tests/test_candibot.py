@@ -426,10 +426,10 @@ def testSchoolQuestionsAndUnknownQuestions():
 def testPhoneAnswerComesFromConfigOnly():
     from candibot.sites.questions import Answers, answer
 
-    assert answer("Téléphone", None, Answers("", "", 0, "", "06 12 34 56 78")) == "06 12 34 56 78"
+    assert answer("Téléphone", None, Answers("", "", 0, "", "06 12 34 56 78")) == "0612345678"
     assert answer("Téléphone", None, Answers("", "", 0, "")) is None
     withPhone = Answers("", "", 0, "", "06 12 34 56 78")
-    assert answer("Numéro de portable", None, withPhone) == "06 12 34 56 78"
+    assert answer("Numéro de portable", None, withPhone) == "0612345678"
     assert answer("Êtes-vous mobile ?", None, withPhone) is None
     assert answer("Avez-vous un ordinateur portable ?", None, withPhone) is None
 
@@ -875,6 +875,41 @@ def testLbaSearchParamsRepeatDepartements():
     assert params == {"romes": ["E1103,M1705"], "departements": ["75", "92"]}
 
 
+def testAnswerMonthlySalaryAsWholeNumber():
+    from candibot.sites.questions import Answers, answer
+
+    answers = Answers("", "", 2200.4, "À négocier")
+    assert answer("Quelles sont vos prétentions salariales brutes mensuelles ?", None, answers) == "2200"
+    assert answer("Quelles sont vos prétentions salariales ?", None, answers) == "À négocier"
+    assert (
+        answer("Prétentions salariales brutes mensuelles ?", None, Answers("", "", 0, "À négocier"))
+        == "À négocier"
+    )
+
+
+def testAnswerCustomQuestionsIgnoringCaseAndAccents():
+    from candibot.sites.questions import Answers, answer
+
+    answers = Answers(
+        "", "", 0, "", custom=(("à partir de quand", "22/12/2026"), ("managé des équipes", "Oui"))
+    )
+    assert answer("A partir de quand pouvez-vous intégrer la tribu ?", None, answers) == "22/12/2026"
+    assert answer("Avez-vous déjà MANAGE des équipes?", [("o", "Oui"), ("n", "Non")], answers) == "o"
+    assert answer("Avez-vous un permis ?", None, answers) is None
+
+
+def testAnswerExperienceAndCommuteFromConfig():
+    from candibot.sites.questions import Answers, answer
+
+    answers = Answers("", "", 0, "", experience=(("management", 3), ("restauration", 2)), commute="Oui")
+    question = "De combien d'années d'expérience en Management en restauration disposez-vous ?"
+    assert answer(question, None, answers) == "3"
+    assert answer("De combien d'années d'expérience en Soudure disposez-vous ?", None, answers) is None
+    commute = [("a", "Oui, je peux faire le trajet."), ("b", "Non")]
+    assert answer("Êtes-vous en mesure de faire le trajet ?", commute, answers) == "a"
+    assert answer("Êtes-vous en mesure de faire le trajet ?", commute, Answers("", "", 0, "")) is None
+
+
 def testConfigChecksSitesAndLbaSettings(tmp_path):
     from candibot.core.config import load
 
@@ -933,8 +968,9 @@ def testBrowserConfiguration(tmp_path):
     cfg = load(writeConfig(tmp_path, 'contracts = ["CDI"]\n[browser]\ngluetun = true'))
     assert cfg.gluetun
     browser = runner.browserConfig(cfg)
-    assert browser.solve_cloudflare and browser.chromium_sandbox
+    assert browser.solve_cloudflare and browser.solve_recaptcha and browser.chromium_sandbox
     assert browser.uses_virtual_display()
+    assert browser.geoip and browser.profile_mode == "locale"
     assert browser.user_data_dir == tmp_path / "data" / "browser"
     with pytest.raises(SystemExit, match="browser.gluetun"):
         load(writeConfig(tmp_path, 'contracts = ["CDI"]\n[browser]\ngluetun = "false"'))
@@ -946,3 +982,16 @@ def testGluetunStopsWhenContainerIsDown(monkeypatch):
     monkeypatch.setattr(gluetun.subprocess, "check_output", lambda *args, **kwargs: "")
     with pytest.raises(SystemExit, match="Gluetun"):
         gluetun.enter()
+
+
+def testConfigReadsExperienceAndCommute(tmp_path):
+    from candibot.core.config import load
+
+    base = 'contracts = ["CDI"]\n[answers]\ncommute = "Oui"\n'
+    cfg = load(writeConfig(tmp_path, base + "[answers.experience]\nrestauration = 2\nmanagement = 3"))
+    assert cfg.answers.experience == (("restauration", 2), ("management", 3)) and cfg.answers.commute == "Oui"
+    with pytest.raises(SystemExit, match="answers.experience"):
+        load(writeConfig(tmp_path, base + '[answers.experience]\nrestauration = "2 ans"'))
+    for bad in ('"" = "Oui"', '"permis b" = ""'):
+        with pytest.raises(SystemExit, match="answers.questions"):
+            load(writeConfig(tmp_path, base + "[answers.questions]\n" + bad))

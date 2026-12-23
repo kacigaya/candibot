@@ -61,17 +61,17 @@ async def collect(page, cfg: Config, store: Store, *, site=offers) -> int:
 
 
 async def collectIndeed(page, cfg: Config, store: Store) -> int:
-    """Enregistre les nouvelles offres Indeed. Les fiches demandent un compte connecté, et Cloudflare
-    bloque Indeed par intermittence : dans ces deux cas, Indeed est sauté et les autres sites continuent."""
+    """Enregistre les nouvelles offres Indeed. Les fiches demandent un compte connecté ; Cloudflare et le
+    proxy résidentiel échouent par intermittence (défi, réponse vide). Dans ces cas, Indeed est sauté
+    et les autres sites continuent."""
     try:
         if not await indeedApplication.signedIn(page):
             log("Indeed : compte non connecté, recherche sautée (voir README)")
             return 0
         return await collect(page, cfg, store, site=indeedOffers)
     except WebSkrapError as exc:
-        if exc.code != ErrorCode.BLOCKED:
-            raise
-        log(f"Indeed : bloqué par Cloudflare, recherche reportée au prochain passage ({exc})")
+        cause = "bloqué par Cloudflare" if exc.code == ErrorCode.BLOCKED else "inaccessible"
+        log(f"Indeed : {cause}, recherche reportée au prochain passage ({str(exc).splitlines()[0]})")
         return 0
 
 

@@ -40,6 +40,10 @@ LETTER_MAX = 2900  # au-delà, HelloWork tronque le message au recruteur
 # Étape de validation de l'adresse email : code à 6 chiffres envoyé par HelloWork
 # à la première candidature (création du compte).
 OTP_STEP = re.compile(r"saisissez le code", re.I)
+ALREADY_SENT = re.compile(r"vous avez déjà postulé à cette offre", re.I)
+STEP_BUTTON = f"{APPLY} button[type=submit], {APPLY} button[data-cy='submitButton']"
+STEP_READY = f"""s => !document.querySelector('{APPLY}')
+  || [...document.querySelectorAll(s)].some(e => e.checkVisibility())"""
 
 
 # Boutons flottants « Analyser mon CV / Résumer l'offre », fixés en bas à droite : ils recouvrent
@@ -63,13 +67,16 @@ async def openApplication(page: Page) -> None:
 
 
 async def _answerQuestions(page: Page, submit, answers: questions.Answers) -> str | None:
-    """Répond aux questions obligatoires vides du formulaire de `submit`.
+    """Répond aux questions obligatoires vides du formulaire de `submit`, et au téléphone : HelloWork
+    l'exige parfois dans une étape à part sans le marquer obligatoire, et réaffiche l'étape s'il manque.
 
     Renvoie le libellé de la question si elle trahit une annonce d'école, sinon None.
     Les questions inconnues restent vides : `_blockingFields` les signalera.
     """
     fields = await submit.call(
-        """function () { const b = this; return b.form ? [...b.form.elements].filter(e => e.required && e.offsetParent !== null
+        """function () { const b = this;
+            const phone = e => /t[ée]l[ée]phone/i.test(`${e.labels?.[0]?.innerText || ''} ${e.placeholder || ''}`);
+            return b.form ? [...b.form.elements].filter(e => (e.required || phone(e)) && e.offsetParent !== null
                 && !e.value && (e.tagName === 'SELECT' || ['text', 'number', 'tel'].includes(e.type)))
             .map(e => ({
                 name: e.name,
@@ -221,6 +228,10 @@ class SessionExpired(RuntimeError):
     pass
 
 
+def countListed(cards: list[str], title: str, company: str) -> int:
+    return sum(isListed([card], title, company) for card in cards)
+
+
 async def myApplications(page: Page) -> list[str]:
     """Texte de chaque carte de la page « Mes candidatures » (première page, les plus récentes)."""
     await navigate(page, MY_APPLICATIONS)
@@ -255,8 +266,10 @@ async def apply(
 ) -> ApplyResult:
     """Remplit et soumet le formulaire HelloWork, étape par étape.
 
-    La preuve d'envoi est la présence de l'offre dans « Mes candidatures » :
-    vérifiée avant (jamais deux candidatures à la même offre) et après l'envoi.
+    La preuve d'envoi est une carte de plus au même titre et à la même entreprise dans
+    « Mes candidatures ». Une entreprise publie parfois plusieurs offres au même titre :
+    une carte déjà présente ne suffit pas. HelloWork refuse une deuxième candidature à la
+    même offre (« Vous avez déjà postulé à cette offre »), ce qui donne aussi `applied`.
     S'arrête en `needs_review` dès qu'une étape contient un champ obligatoire
     inconnu ou que l'envoi n'est pas vérifiable : mieux vaut une candidature à
     finir à la main qu'une candidature envoyée incomplète ou en double.
@@ -269,10 +282,9 @@ async def apply(
             "needs_review", f"lettre de {len(letter)} caractères, HelloWork coupe à {LETTER_MAX}"
         )
     try:
-        if isListed(await myApplications(page), title, company):
-            return ApplyResult("applied", "déjà dans « Mes candidatures », rien de renvoyé")
+        before = countListed(await myApplications(page), title, company)
     except SessionExpired:
-        pass  # pas encore de compte connecté : la première candidature le créera
+        before = 0  # pas encore de compte connecté : la première candidature le créera
 
     await navigate(page, url)
     await dismissCookies(page)
@@ -317,7 +329,7 @@ async def apply(
         for step in range(1, maxSteps + 1):
             await hideCoach(page)
             # Chaque étape a son bouton (« Continuer », « Postuler », « Envoyer ma candidature »).
-            selector = f"{APPLY} button[type=submit]"
+            selector = STEP_BUTTON
             async with visibleElements(page, selector) as buttons:
                 if not buttons:
                     break
@@ -336,7 +348,11 @@ async def apply(
                 clicked = step
                 await clickUncovered(human_click, submit, description=selector, timeout_s=15)
             await settleForm(page)
+            with contextlib.suppress(TimeoutError):
+                await waitFor(page, STEP_READY, STEP_BUTTON, 10)
             await capture(page, shot(f"etape{step}-apres"))
+            if ALREADY_SENT.search(await page.evaluate("document.body.innerText")):
+                return ApplyResult("applied", "HelloWork : « Vous avez déjà postulé à cette offre »")
             # Page entière : après l'envoi, HelloWork quitte la fiche et la zone n'existe plus.
             if OTP_STEP.search(await page.evaluate("document.body.innerText")):
                 screenshot.with_suffix(".html").write_text(
@@ -355,7 +371,7 @@ async def apply(
         for attempt in range(2):
             if attempt:
                 await asyncio.sleep(LIST_DELAY_MS / 1000)
-            if isListed(await myApplications(page), title, company):
+            if countListed(await myApplications(page), title, company) > before:
                 return ApplyResult("applied", f"vérifiée dans « Mes candidatures » après {clicked} étape(s)")
     except Exception as exc:
         if not clicked:

@@ -11,6 +11,7 @@ import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
+from webskrap.challenges import recaptcha
 from webskrap.driver.cdp import CDPPage as Page
 from webskrap.driver.cdp_dom import element_action, human_click
 
@@ -39,36 +40,70 @@ CODE_INPUT = "input[name=passcode]"
 CODE_SUBMIT = "button[data-tn-element=otp-verify-login-submit-button]"
 # Après l'envoi, la candidature met parfois plusieurs secondes à apparaître dans la liste.
 LIST_DELAY_MS = 15_000
+MY_JOBS_LOAD_S = 15
 FORM = "/beta/indeedapply/form/"
-CONTACT, PROFILE, RESUME, QUESTIONS, REVIEW = (
+CONTACT, PROFILE, RESUME, DOCUMENTS, QUESTIONS, DEMOGRAPHIC, REVIEW = (
     "contact-info-module",
     "profile-location",
     "resume-selection-module",
+    # « Ajouter des documents pour appuyer la candidature » : lettre de motivation, parfois obligatoire.
+    "resume-module",
     "questions-module",
+    # « Questions d'auto-identification volontaire de l'employeur » : avis de confidentialité à approuver.
+    "demographic-questions-module",
     "review-module",
 )
-STEPS = {CONTACT, PROFILE, RESUME, QUESTIONS, REVIEW}
+STEPS = {CONTACT, PROFILE, RESUME, DOCUMENTS, QUESTIONS, DEMOGRAPHIC, REVIEW}
+# Case obligatoire « Approuver » de l'avis de confidentialité, comme les CGU de HelloWork.
+CONSENT = re.compile(r"^(approuver|j'accepte|accepter)$", re.I)
+CONSENT_BOXES = """r => [...document.querySelectorAll('main input[type=checkbox]')]
+  .filter(e => e.checkVisibility() && !e.checked && e.id && new RegExp(r, 'i').test((e.labels?.[0]?.innerText || '').trim()))
+  .map(e => `label[for=${JSON.stringify(e.id)}]`)"""
 CONTINUE = "button[data-testid=continue-button]"
 SUBMIT = "button[data-testid=submit-application-button]"
+CAPTCHA = "[data-testid=captcha]"
+CAPTCHA_SETTLE_S = 2
+CAPTCHA_BLOCKS = f"s => !!document.querySelector('{CAPTCHA}') && !!document.querySelector(s)?.disabled"
 LETTER = re.compile(r"lettre de motivation|cover letter", re.I)
 # Champs visibles d'une étape : chaque entrée donne son libellé, son sélecteur et son état.
 FIELDS = """() => [...document.querySelectorAll(
-    'main input:not([type=hidden]):not([type=checkbox]):not([type=file]), main select, main textarea')]
+    'main input:not([type=hidden]):not([type=file]), main select, main textarea')]
   .filter(e => e.checkVisibility())
-  .map(e => {
-    const radio = e.type === 'radio';
+  .map((e, i) => {
+    const radio = e.type === 'radio' || e.type === 'checkbox';
     const question = radio ? (e.closest('fieldset')?.querySelector('legend')?.innerText || '')
-      : (e.labels?.[0]?.innerText || e.getAttribute('aria-label') || '');
+      : (e.labels?.[0]?.innerText || e.getAttribute('aria-label') || e.placeholder || '');
     return {
       name: e.name, label: question.trim(), type: e.type,
       option: radio ? (e.labels?.[0]?.innerText || '').trim() : null,
       selector: radio ? (e.id ? `label[for=${JSON.stringify(e.id)}]` : null)
-        : (e.id ? '#' + CSS.escape(e.id) : `[name=${JSON.stringify(e.name)}]`),
-      required: e.required || e.getAttribute('aria-required') === 'true' || question.trim().endsWith('*'),
+        : e.id ? '#' + CSS.escape(e.id) : e.name ? `[name=${JSON.stringify(e.name)}]`
+        : (e.dataset.candibotField = i, `[data-candibot-field="${i}"]`),
+      required: e.required || e.getAttribute('aria-required') === 'true' || /\s\*(\s|$)/.test(question),
       filled: radio ? e.checked : !!e.value,
       options: e.tagName === 'SELECT' ? [...e.options].map(o => [o.value, o.text.trim()]) : null,
     };
   })"""
+
+
+SET_DATE = """([s, v]) => { const e = document.querySelector(s);
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, v);
+  for (const t of ['input', 'change']) e.dispatchEvent(new Event(t, {bubbles: true})) }"""
+
+
+# Listes déroulantes d'Indeed (« Pays ») : un div focusable, pas un <select>. Son texte est l'option
+# choisie, ou « Sélectionnez une option » ; ses options ([role=option]) n'existent qu'une fois ouverte.
+COMBOS = """() => [...document.querySelectorAll('main div[tabindex][aria-labelledby*=select-question-label]')]
+  .filter(e => e.checkVisibility() && e.id)
+  .map(e => ({selector: '#' + CSS.escape(e.id), value: e.innerText.trim(),
+    label: (document.getElementById(e.getAttribute('aria-labelledby').split(' ')[0])?.innerText || '').trim()}))"""
+OPTIONS = """() => [...document.querySelectorAll('[role=option]')].filter(o => o.checkVisibility())
+  .map((o, i) => { o.dataset.candibotOption = i; return [`[data-candibot-option="${i}"]`, o.innerText.trim()] })"""
+
+
+def _question(label: str) -> str:
+    """Énoncé sans la marque « * » ni ce qu'Indeed ajoute après (« requis » après un premier essai)."""
+    return re.sub(r"\s\*(\s[\s\S]*)?$", "", label).strip()
 
 
 class SessionExpired(RuntimeError):
@@ -83,11 +118,17 @@ def _stepName(path: str) -> str | None:
 
 
 async def appliedJobKeys(page: Page) -> set[str]:
-    """Identifiants Indeed (`jk`) des offres listées dans « Mes emplois »."""
+    """Identifiants Indeed (`jk`) des offres listées dans « Mes emplois ».
+
+    La liste se charge après la page : une liste encore vide au bout de `MY_JOBS_LOAD_S` est tenue
+    pour vraiment vide (compte sans candidature).
+    """
     await navigate(page, MY_JOBS)
     if await page.evaluate("location.hostname") != "myjobs.indeed.com":
         url = await page.evaluate("location.href")
         raise SessionExpired(f"« Mes emplois » inaccessible (session Indeed expirée ?) : {url}")
+    with contextlib.suppress(TimeoutError):
+        await waitFor(page, "s => !!document.querySelector(s)", 'a[href*="viewjob?jk="]', MY_JOBS_LOAD_S)
     hrefs = await page.evaluate("[...document.querySelectorAll('a[href*=\"viewjob?jk=\"]')].map(a => a.href)")
     return {m.group(1) for href in hrefs if (m := re.search(r"[?&]jk=([0-9a-f]{16})", href))}
 
@@ -150,14 +191,18 @@ async def _answerQuestions(session, page: Page, answers: questions.Answers) -> t
     for field in await page.evaluate(FIELDS):
         if LETTER.search(field["label"]) or not field["selector"]:
             continue
-        groups.setdefault(field["name"] if field["type"] == "radio" else field["selector"], []).append(field)
+        # Boutons radio et cases d'une même question : regroupés par l'énoncé (légende du fieldset).
+        choice = field["type"] in ("radio", "checkbox")
+        groups.setdefault(("choix", field["label"]) if choice else field["selector"], []).append(field)
     missing = []
     for fields in groups.values():
         first = fields[0]
-        if any(f["filled"] for f in fields):
+        # Seules les questions obligatoires reçoivent une réponse, comme sur HelloWork : une réponse
+        # à une question facultative peut être refusée (« À négocier » dans un champ numérique).
+        if any(f["filled"] for f in fields) or not any(f["required"] for f in fields):
             continue
-        label = re.sub(r"\s*\*$", "", first["label"]).strip()
-        if first["type"] == "radio":
+        label = _question(first["label"])
+        if first["type"] in ("radio", "checkbox"):
             options = [(f["selector"], f["option"]) for f in fields]
         elif first["options"] is not None:
             options = [tuple(o) for o in first["options"]]
@@ -167,14 +212,38 @@ async def _answerQuestions(session, page: Page, answers: questions.Answers) -> t
         if value == questions.SCHOOL:
             return label, []
         if value is None:
-            if any(f["required"] for f in fields):
-                missing.append(label)
-        elif first["type"] == "radio":
+            missing.append(label)
+        elif first["type"] in ("radio", "checkbox"):
             await clickUncovered(session.human_click, page, value)
         elif first["options"] is not None:
             await element_action(page, "select", first["selector"], [[value]])
         else:
-            await fill(page, first["selector"], value)
+            day = re.fullmatch(r"(\d{2})/(\d{2})/(\d{4})", value)
+            if first["type"] == "date" and day:
+                # WebSkrap ne remplit pas un champ date : valeur AAAA-MM-JJ posée par le setter natif,
+                # puis les événements qu'écoute React.
+                await page.evaluate(SET_DATE, [first["selector"], f"{day[3]}-{day[2]}-{day[1]}"])
+            else:
+                await fill(page, first["selector"], value)
+    for combo in await page.evaluate(COMBOS):
+        if not re.search(r"\s\*(\s|$)", combo["label"]) or not combo["value"].startswith("Sélectionnez"):
+            continue
+        label = _question(combo["label"])
+        await clickUncovered(session.human_click, page, combo["selector"])
+        await waitFor(
+            page,
+            "() => [...document.querySelectorAll('[role=option]')].some(o => o.checkVisibility())",
+            [],
+            10,
+        )
+        value = questions.answer(label, [tuple(o) for o in await page.evaluate(OPTIONS)], answers)
+        if value == questions.SCHOOL:
+            return label, []
+        if value is None:
+            await page.evaluate("() => document.activeElement?.blur()")
+            missing.append(label)
+        else:
+            await clickUncovered(session.human_click, page, value)
     return None, missing
 
 
@@ -183,7 +252,10 @@ async def _clickContinue(page: Page) -> bool:
         return True
     async with visibleElements(page, "main button") as buttons:
         for button in buttons:
-            if await button.call("function () { return this.innerText.trim() === 'Continuer' }"):
+            # « Examiner ma candidature » : dernière étape avant la relecture (questions démographiques).
+            if await button.call(
+                "function () { return ['Continuer', 'Examiner ma candidature'].includes(this.innerText.trim()) }"
+            ):
                 await clickUncovered(human_click, button, description="Continuer", timeout_s=15)
                 return True
     return False
@@ -204,6 +276,27 @@ async def _leftPage(page: Page, path: str) -> bool:
     except TimeoutError:
         return False
     return True
+
+
+async def _passCaptcha(page: Page) -> str | None:
+    """Coche le reCAPTCHA qu'Indeed ajoute à certaines visites. Renvoie None si le bouton d'envoi est
+    libre, sinon l'état donné par WebSkrap (`challenge` : test d'images, jamais tenté).
+
+    WebSkrap clique sans faire défiler la page, et Indeed insère son bloc d'alerte emploi après le
+    chargement, ce qui déplace la case : elle est centrée, puis la page a le temps de se poser.
+    """
+    if not await page.evaluate(CAPTCHA_BLOCKS, SUBMIT):
+        return None
+    for _ in range(2):
+        await page.evaluate("s => document.querySelector(s)?.scrollIntoView({block: 'center'})", CAPTCHA)
+        await asyncio.sleep(CAPTCHA_SETTLE_S)
+        state = (await recaptcha.solve(page))["state"]
+        with contextlib.suppress(TimeoutError):
+            await waitFor(page, "s => document.querySelector(s)?.disabled === false", SUBMIT, 5)
+            return None
+        if state != "timeout":
+            break
+    return state
 
 
 async def _walk(
@@ -228,7 +321,9 @@ async def _walk(
                 await waitFor(
                     page, "s => !!document.querySelector(s)", "input[name=resume-selection]:checked", 30
                 )
-        elif name == QUESTIONS:
+        elif name in (QUESTIONS, DEMOGRAPHIC):
+            for consent in await page.evaluate(CONSENT_BOXES, CONSENT.pattern):
+                await clickUncovered(session.human_click, page, consent)
             school, missing = await _answerQuestions(session, page, answers)
             if school:
                 await capture(page, screenshot)
@@ -315,6 +410,12 @@ async def apply(
 
         if await exists(page, "input[type=checkbox]:checked"):
             await element_action(page, "uncheck", "input[type=checkbox]", [])
+        state = await _passCaptcha(page)
+        if state:
+            await capture(page, screenshot)
+            return ApplyResult(
+                "needs_review", f"reCAPTCHA non validé ({state}) : candidature à finir à la main"
+            )
         review = await page.evaluate("location.pathname")
         async with visibleElements(page, SUBMIT) as buttons:
             if not buttons:
