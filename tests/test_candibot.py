@@ -1,3 +1,4 @@
+import base64
 import dataclasses
 import io
 import json
@@ -193,11 +194,54 @@ def testRenderGroupsByStatus(tmp_path):
     store.add(offers.parseOffer("1", offerPage()))
     store.add(offers.parseOffer("2", offerPage(external=True)))
     store.scored("1", 9, "très proche du CV", "Bonjour,\nMaxime", minScore=7)
-    body = mailer.render(store.since("2000-01-01"), sent=False)
-    assert "simulation" in body
-    assert "Lettres prêtes" in body and "[9/10]" in body and "    Bonjour," in body
-    assert "À faire à la main" in body
+    subject, body, html = mailer.recap(store.since("2000-01-01"), sent=False)
+    assert subject == "candibot : 1 à traiter, 0 envoyée"
+    assert body.startswith("1 offre attend une action de votre part.\nSimulation")
+    assert body.index("À faire à la main") < body.index("Lettres prêtes")
+    assert "9/10" in body and "    Bonjour," in body and "très proche du CV" in body
+    assert "Simulation" in html and "Bonjour,<br>Maxime" in html
     store.close()
+
+
+def testRecapDropsSentLettersAndKeepsProblems(tmp_path):
+    store = Store(tmp_path / "db.sqlite")
+    for offerId in ("1", "2", "3"):
+        store.add(offers.parseOffer(offerId, offerPage()))
+        store.scored(offerId, 9, "très proche du CV", "Bonjour,\nMaxime", minScore=7)
+    store.setStatus("1", "applied", "confirmée")
+    store.setStatus("2", "needs_review", "bouton introuvable")
+    store.setStatus("3", "failed", "page fermée")
+    subject, body, html = mailer.recap(store.since("2000-01-01"), sent=True)
+    store.close()
+    assert subject == "candibot : 1 à traiter, 1 envoyée"
+    assert body.index("À vérifier (1)") < body.index("Candidatures envoyées (1)")
+    for version in (body, html):
+        assert "Maxime" not in version and "Simulation" not in version
+        assert "bouton introuvable" in version and "page fermée" in version
+
+
+def testRecapWithoutOffers():
+    subject, body, html = mailer.recap([], sent=True)
+    assert subject == "candibot : 0 à traiter, 0 envoyée"
+    assert body == "Aucune action de votre part.\n\nAucune nouvelle offre."
+    assert "Aucune nouvelle offre." in html
+
+
+def testEmailsEscapeOfferTextAndRefuseUnsafeLinks(tmp_path):
+    store = Store(tmp_path / "db.sqlite")
+    evil = "<script>alert(1)</script>"
+    offer = offers.parseOffer("1", offerPage())
+    store.add(dataclasses.replace(offer, title=evil, company=evil, location=evil, url="javascript:alert(1)"))
+    store.scored("1", 9, evil, evil, minScore=7)
+    row = store.byStatus("drafted")[0]
+    pages = [
+        mailer.recap([row], sent=False)[2],
+        mailer.confirmation(row, "applied", evil)[2],
+        mailer.confirmation(row, "needs_review", evil)[2],
+    ]
+    store.close()
+    for page in pages:
+        assert "<script>" not in page and "&lt;script&gt;" in page and 'href="javascript' not in page
 
 
 def testDashboardEscapesOfferTextAndSkipsExcludedScores(tmp_path):
@@ -231,8 +275,9 @@ def testRenderCountsExcludedOffersWithoutListingThem(tmp_path):
     store = Store(tmp_path / "db.sqlite")
     store.add(offers.parseOffer("1", offerPage()))
     store.scored("1", 0, EXCLUDED_REASON, "", minScore=7)
-    body = mailer.render(store.since("2000-01-01"), sent=False)
-    assert "1 offre(s) d'organismes de formation exclus" in body and "Écartées" not in body
+    _, body, html = mailer.recap(store.since("2000-01-01"), sent=False)
+    for version in (body, html):
+        assert "1 offre écartée, dont 1 organisme de formation." in version and "http" not in version
     store.close()
 
 
@@ -278,6 +323,12 @@ def testSendPostsToAgentmailWithIdempotencyKey(monkeypatch):
     assert request.get_header("Idempotency-key") == "recap-1"
     assert request.get_header("Authorization") == "Bearer am_test"
     assert json.loads(request.data) == {"to": ["moi@example.com"], "subject": "Sujet", "text": "Corps"}
+    mailer.send(mail, "Sujet", "Corps", "recap-2", '<img src="cid:logo">')
+    payload = json.loads(calls[-1].data)
+    assert payload["text"] == "Corps" and payload["html"] == '<img src="cid:logo">'
+    logo = payload["attachments"][0]
+    assert logo["content_id"] == "logo" and logo["content_disposition"] == "inline"
+    assert base64.b64decode(logo["content"]).startswith(b"\x89PNG")
     mailer.send(mail, "Alerte", "Corps", "alert-2026-12-21T11:02:01+00:00")
     assert calls[-1].get_header("Idempotency-key") == "alert-2026-12-21T1102010000"
 
@@ -295,11 +346,17 @@ def testConfirmationDistinguishesSentAndUnconfirmed(tmp_path):
     store.add(offers.parseOffer("1", offerPage()))
     store.scored("1", 9, "très proche du CV", "Bonjour,\nMaxime", minScore=7)
     row = store.byStatus("drafted")[0]
-    subject, body = mailer.confirmation(row, "applied", "confirmée à l'étape 2")
+    subject, body, html = mailer.confirmation(row, "applied", "confirmée à l'étape 2")
     assert subject.startswith("Candidature envoyée : Alternance Chargé de Communication")
-    assert "Pertinence : 9/10" in body and body.endswith("Bonjour,\nMaxime")
-    subject, body = mailer.confirmation(row, "needs_review", "pas de message de confirmation reconnu")
-    assert subject.startswith("Candidature à vérifier") and "avant de repostuler" in body
+    assert "9/10" in body and body.endswith("Bonjour,\nMaxime")
+    assert "Message envoyé" in html and "Ouvrir" not in html
+    subject, body, html = mailer.confirmation(row, "needs_review", "pas de confirmation reconnue")
+    assert subject.startswith("À vérifier : ") and "avant de repostuler" in body
+    assert "Message préparé" in html and "Ouvrir « Mes candidatures »" in html
+    _, body, html = mailer.confirmation({**dict(row), "site": "indeed"}, "needs_review", "")
+    assert "https://myjobs.indeed.com/applied" in body and "Ouvrir « Mes emplois »" in html
+    _, body, html = mailer.confirmation({**dict(row), "site": "labonnealternance"}, "needs_review", "")
+    assert "les emails reçus de La bonne alternance" in body and "Ouvrir" not in html
     store.close()
 
 
@@ -750,8 +807,10 @@ def testOutcomeAndFollowUps(tmp_path):
     with pytest.raises(ValueError):
         store.setOutcome("2", "peut-être")
     assert [r["id"] for r in store.followUps(later)] == ["2", "3"]
-    body = mailer.render([], sent=True, followUps=store.followUps(later))
-    assert "À relancer" in body and "id 2" in body and "candibot outcome" in body
+    subject, body, html = mailer.recap([], sent=True, followUps=store.followUps(later))
+    assert subject == "candibot : 2 à traiter, 0 envoyée"
+    assert "À relancer (2)" in body and "candibot outcome 2 relancee" in body
+    assert "candibot outcome 3 relancee" in html
     page = dashboard.render(store.offers(), [], later)
     assert "Entretien" in page and "<b>1</b><span>entretiens ou acceptations" in page
     store.close()
@@ -761,8 +820,9 @@ def testRecapShowsLetterForManualOffers(tmp_path):
     store = Store(tmp_path / "db.sqlite")
     store.add(offers.parseOffer("1", offerPage(external=True)))
     store.scored("1", 8, "bon profil", "Bonjour,\nMaxime", minScore=7, passing="external")
-    body = mailer.render(store.since("2000-01-01"), sent=False)
-    assert "À faire à la main" in body and "[8/10]" in body and "    Bonjour," in body
+    _, body, html = mailer.recap(store.since("2000-01-01"), sent=False)
+    assert "À faire à la main" in body and "8/10" in body and "    Bonjour," in body
+    assert "Bonjour,<br>Maxime" in html
     page = dashboard.render(store.offers(), [], datetime.now(UTC))
     assert '<summary>Lettre</summary><p class="letter">Bonjour,\nMaxime</p>' in page
     store.close()
