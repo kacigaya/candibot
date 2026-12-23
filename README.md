@@ -290,7 +290,7 @@ uv run ruff format --check .
 - Indeed est derrière Cloudflare, et l'accès depuis un serveur est intermittent. Un blocage saute Indeed pour ce passage, sans arrêter les autres sites.
 - Indeed : le filtre de contrat n'a pas de paramètre d'URL connu. La recherche n'est donc pas filtrée sur `search.contracts`, et la notation écarte les autres contrats. La lettre n'est pas jointe : Indeed la propose en document facultatif, que candibot n'ajoute pas encore.
 - Le contrôle des doublons compare le titre, l'entreprise et le lieu. Les deux sites n'écrivent pas le lieu de la même façon : une offre publiée sur les deux sites peut recevoir deux candidatures. Si vous choisissez les deux sites, relisez les lettres avec `candibot review`.
-- « Mes candidatures » n'affiche pas l'identifiant de l'offre. La correspondance se fait donc sur le titre et l'entreprise d'une même carte, et une candidature est confirmée si une carte de plus apparaît. Seule la première page (les plus récentes) est lue.
+- « Mes candidatures » n'affiche pas l'identifiant de l'offre. La correspondance se fait donc sur le titre et l'entreprise d'une même carte, et une candidature est confirmée si une nouvelle carte apparaît. Une carte « En erreur » (par exemple « déjà postulé via une autre plateforme ») donne `needs_review`. Seule la première page (les plus récentes) est lue.
 
 ## Avertissement
 

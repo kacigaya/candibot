@@ -40,6 +40,7 @@ LETTER_MAX = 2900  # au-delà, HelloWork tronque le message au recruteur
 # Étape de validation de l'adresse email : code à 6 chiffres envoyé par HelloWork
 # à la première candidature (création du compte).
 OTP_STEP = re.compile(r"saisissez le code", re.I)
+FAILED_CARD = re.compile(r"^\s*en erreur\s*$", re.I | re.M)
 ALREADY_SENT = re.compile(r"vous avez déjà postulé à cette offre", re.I)
 STEP_BUTTON = f"{APPLY} button[type=submit], {APPLY} button[data-cy='submitButton']"
 STEP_READY = f"""s => !document.querySelector('{APPLY}')
@@ -228,22 +229,19 @@ class SessionExpired(RuntimeError):
     pass
 
 
-def countListed(cards: list[str], title: str, company: str) -> int:
-    return sum(isListed([card], title, company) for card in cards)
-
-
-async def myApplications(page: Page) -> list[str]:
-    """Texte de chaque carte de la page « Mes candidatures » (première page, les plus récentes)."""
+async def myApplications(page: Page) -> dict[str, str]:
+    """Cartes de « Mes candidatures » (première page, les 10 plus récentes) : lien de détail, propre à
+    chaque candidature, et texte."""
     await navigate(page, MY_APPLICATIONS)
     if not await page.evaluate("location.pathname.endsWith('/candidat/mes-candidatures.html')"):
         url = await page.evaluate("location.href")
         raise SessionExpired(f"« Mes candidatures » inaccessible (session HelloWork expirée ?) : {url}")
     return await page.evaluate(
-        """[...document.querySelectorAll("a[href*='/candidat/mes-candidatures/']")].map(a => {
+        """Object.fromEntries([...document.querySelectorAll("a[href*='/candidat/mes-candidatures/']")].map(a => {
             let card = a;
             while (card.parentElement && card.innerText.trim().length < 40) card = card.parentElement;
-            return card.innerText;
-        })""",
+            return [a.getAttribute('href'), card.innerText];
+        }))""",
     )
 
 
@@ -266,9 +264,9 @@ async def apply(
 ) -> ApplyResult:
     """Remplit et soumet le formulaire HelloWork, étape par étape.
 
-    La preuve d'envoi est une carte de plus au même titre et à la même entreprise dans
+    La preuve d'envoi est une nouvelle carte au même titre et à la même entreprise dans
     « Mes candidatures ». Une entreprise publie parfois plusieurs offres au même titre :
-    une carte déjà présente ne suffit pas. HelloWork refuse une deuxième candidature à la
+    une carte déjà présente ne suffit pas. Une carte « En erreur » n'a pas abouti. HelloWork refuse une deuxième candidature à la
     même offre (« Vous avez déjà postulé à cette offre »), ce qui donne aussi `applied`.
     S'arrête en `needs_review` dès qu'une étape contient un champ obligatoire
     inconnu ou que l'envoi n'est pas vérifiable : mieux vaut une candidature à
@@ -282,9 +280,9 @@ async def apply(
             "needs_review", f"lettre de {len(letter)} caractères, HelloWork coupe à {LETTER_MAX}"
         )
     try:
-        before = countListed(await myApplications(page), title, company)
+        before = set(await myApplications(page))
     except SessionExpired:
-        before = 0  # pas encore de compte connecté : la première candidature le créera
+        before = set()  # pas encore de compte connecté : la première candidature le créera
 
     await navigate(page, url)
     await dismissCookies(page)
@@ -371,7 +369,13 @@ async def apply(
         for attempt in range(2):
             if attempt:
                 await asyncio.sleep(LIST_DELAY_MS / 1000)
-            if countListed(await myApplications(page), title, company) > before:
+            cards = await myApplications(page)
+            new = [text for link, text in cards.items() if link not in before]
+            if FAILED_CARD.search("\n".join(card for card in new if isListed([card], title, company))):
+                return ApplyResult(
+                    "needs_review", "« En erreur » dans « Mes candidatures » : voir son détail"
+                )
+            if isListed(new, title, company):
                 return ApplyResult("applied", f"vérifiée dans « Mes candidatures » après {clicked} étape(s)")
     except Exception as exc:
         if not clicked:

@@ -34,13 +34,15 @@ OFFER = """<html><body>
 </div>
 </body></html>"""
 
-CARD = (
-    f'<div><a href="/fr-fr/candidat/mes-candidatures/1">{TITLE}</a>'
-    f"<p>{COMPANY}</p><p>Paris - 75</p><p>Envoyée le 22 octobre</p></div>"
-)
+
+def card(number: int, status: str = "Envoyée") -> str:
+    return (
+        f'<div><p>{status}</p><a href="/fr-fr/candidat/mes-candidatures/{number}">{TITLE}</a>'
+        f"<p>{COMPANY}</p><p>Paris - 75</p><p>Envoyée le 22 octobre</p></div>"
+    )
 
 
-def runApply(tmp_path, *, offerHtml: str, listedAfterReads: int = 1, sameTitle: int = 0):
+def runApply(tmp_path, *, offerHtml: str, listedAfterReads: int = 1, sameTitle: int = 0, status="Envoyée"):
     """Lance `apply` sur l'offre simulée. Renvoie le résultat et les envois reçus.
 
     `listedAfterReads` : nombre de lectures de « Mes candidatures » après l'envoi
@@ -58,7 +60,8 @@ def runApply(tmp_path, *, offerHtml: str, listedAfterReads: int = 1, sameTitle: 
         if path.endswith("/mes-candidatures.html"):
             reads += bool(posts)
             listed = posts and reads >= listedAfterReads
-            return f"<html><body>{CARD * (sameTitle + bool(listed))}</body></html>"
+            cards = [card(0, status)] * bool(listed) + [card(n) for n in range(1, sameTitle + 1)]
+            return f"<html><body>{''.join(cards[: sameTitle or 1])}</body></html>"
         if path.startswith("/fr-fr/emplois/"):
             return offerHtml
         return None
@@ -251,6 +254,13 @@ def testApplyFillsAPhoneFieldNotMarkedRequired(tmp_path):
     result, posts = runApply(tmp_path, offerHtml=OFFER.replace("{extra}", extra))
     assert result.status == "applied", result.detail
     assert "Phone=0612345678" in posts[0]
+
+
+def testApplyDoesNotConfirmACardInError(tmp_path):
+    offer = OFFER.replace("{extra}", "")
+    result, posts = runApply(tmp_path, offerHtml=offer, sameTitle=2, status="En erreur")
+    assert result.status == "needs_review" and "En erreur" in result.detail
+    assert len(posts) == 1
 
 
 def testApplyReadsAlreadySentMessage(tmp_path):
