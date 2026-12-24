@@ -200,13 +200,12 @@ async def run(cfg: Config, send: bool, waitCode: bool = False) -> None:
                 otp = codeWaiter(cfg.dataDir / "otp.txt") if waitCode else None
                 await sendApplications(session, page, cfg, store, otp, indeed=indeed)
 
-        body = mailer.render(store.since(started), send, store.followUps(datetime.now(UTC)))
+        subject, body, html = mailer.recap(store.since(started), send, store.followUps(datetime.now(UTC)))
         print(body)
         if cfg.mail.enabled:
-            applied = sum(1 for r in store.since(started) if r["status"] == "applied")
             # Clé dérivée du début du passage : un nouvel essai du même passage n'envoie rien de plus.
             key = "recap-" + started.replace(":", "").replace("+", "")
-            mailer.send(cfg.mail, f"candibot : {applied} candidature(s) envoyée(s)", body, key)
+            mailer.send(cfg.mail, subject, body, key, html)
             log(f"récapitulatif envoyé à {cfg.mail.to}")
         problem = runProblem(found, store.since(started), send)
     except WebSkrapError as exc:

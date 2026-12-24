@@ -120,11 +120,11 @@ def notify(cfg: Config, row, status: str, detail: str) -> None:
     """Confirmation par email à la candidate. Un échec d'email n'annule pas la candidature."""
     if not cfg.mail.enabled:
         return
-    subject, body = mailer.confirmation(row, status, detail)
+    subject, body, html = mailer.confirmation(row, status, detail)
     try:
         # Clé dérivée du contenu : un nouvel essai du même email n'envoie rien de plus, et un
         # email différent pour la même offre (nouveau statut, nouveau détail) part normalement.
         digest = hashlib.sha256(f"{subject}\n{body}".encode()).hexdigest()[:16]
-        mailer.send(cfg.mail, subject, body, f"confirm-{row['id']}-{digest}")
+        mailer.send(cfg.mail, subject, body, f"confirm-{row['id']}-{digest}", html)
     except Exception as exc:  # noqa: BLE001
         log(f"  confirmation email impossible ({exc})")
