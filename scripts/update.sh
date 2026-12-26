@@ -1,6 +1,19 @@
 #!/bin/sh
 set -eu
 
+if [ "${1:-}" = --service ]; then
+    mkdir -p data/runtime
+    cd data/runtime
+    for item in pyproject.toml .python-version LICENSE src; do
+        if [ ! -L "$item" ]; then
+            ln -s "../../$item" "$item"
+        fi
+    done
+    if [ ! -f uv.lock ]; then
+        cp ../../uv.lock uv.lock
+    fi
+fi
+
 candidate=$(mktemp -d ./.update.XXXXXXXX)
 rollback=false
 cleanup() {

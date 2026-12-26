@@ -23,18 +23,20 @@ jobs:
       - name: Check startup with committed dependencies
         run: uv run --locked candibot --help
       - name: Check and install dependencies
-        run: ./scripts/update.sh
+        run: ./scripts/update.sh --service
+      - name: Verify that the service kept the committed lockfile
+        run: git diff --exit-code -- uv.lock
       - name: Check startup without PyPI
-        run: UV_CACHE_DIR="$(mktemp -d)" uv run --offline --frozen candibot --help
+        run: UV_CACHE_DIR="$(mktemp -d)" uv run --project data/runtime --offline --frozen candibot --help
       - name: Lint
-        run: uv run --no-sync ruff check .
+        run: uv run --project data/runtime --no-sync ruff check .
       - name: Format
-        run: uv run --no-sync ruff format --check .
+        run: uv run --project data/runtime --no-sync ruff format --check .
       # tests/test_apply_browser.py drives a real Chromium against simulated pages.
       - name: Install Chromium
-        run: uv run --no-sync webskrap install
+        run: uv run --project data/runtime --no-sync webskrap install
       # Ubuntu's AppArmor blocks the unprivileged user namespaces that the Chromium sandbox needs.
       - name: Allow Chromium sandbox
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Test
-        run: uv run --no-sync pytest -q
+        run: uv run --project data/runtime --no-sync pytest -q

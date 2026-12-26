@@ -7,8 +7,9 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@pytest.mark.parametrize("service", [False, True])
 @pytest.mark.parametrize("failure", ["lock", "audit", "run", "sync", "interrupt", ""])
-def testUpdatePublishesOnlyCheckedVersions(tmp_path, failure):
+def testUpdatePublishesOnlyCheckedVersions(tmp_path, failure, service):
     for name in ("pyproject.toml", ".python-version", "LICENSE"):
         (tmp_path / name).touch()
     (tmp_path / "src").mkdir()
@@ -32,12 +33,18 @@ fi
 test "$1" != "$FAIL"
 """)
     uv.chmod(0o755)
-    env = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}", PROJECT=str(tmp_path), FAIL=failure)
-    result = subprocess.run([ROOT / "scripts/update.sh"], cwd=tmp_path, env=env, check=False)
+    project = tmp_path / "data/runtime" if service else tmp_path
+    env = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}", PROJECT=str(project), FAIL=failure)
+    command = [ROOT / "scripts/update.sh"]
+    if service:
+        command.append("--service")
+    result = subprocess.run(command, cwd=tmp_path, env=env, check=False)
 
     steps = ["lock", "audit", "run", "sync"]
     expected = steps[: steps.index(failure) + 1] if failure in steps else steps
-    assert (tmp_path / "calls").read_text().splitlines() == expected
+    assert (project / "calls").read_text().splitlines() == expected
     assert (result.returncode != 0) == bool(failure)
-    assert lock.read_text() == ("original" if failure else "candidate\n")
-    assert not list(tmp_path.glob(".update.*"))
+    if service:
+        assert lock.read_text() == "original"
+    assert (project / "uv.lock").read_text() == ("original" if failure else "candidate\n")
+    assert not list(project.glob(".update.*"))
