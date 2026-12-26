@@ -18,10 +18,12 @@ jobs:
         with:
           version: "latest"
           enable-cache: true
+      - name: Check committed lockfile
+        run: uv lock --check
       - name: Check and install dependencies
         run: ./scripts/update.sh
       - name: Check startup without PyPI
-        run: UV_CACHE_DIR="$(mktemp -d)" uv run --offline candibot --help
+        run: UV_CACHE_DIR="$(mktemp -d)" uv run --offline --frozen candibot --help
       - name: Lint
         run: uv run --no-sync ruff check .
       - name: Format

@@ -2,7 +2,14 @@
 set -eu
 
 candidate=$(mktemp -d ./.update.XXXXXXXX)
-trap 'rm -rf "$candidate"' EXIT
+rollback=false
+cleanup() {
+    if [ "$rollback" = true ]; then
+        mv "$candidate/previous.lock" uv.lock
+    fi
+    rm -rf "$candidate"
+}
+trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 cp pyproject.toml .python-version LICENSE uv.lock "$candidate/"
 ln -s "$PWD/src" "$candidate/src"
@@ -14,8 +21,7 @@ ln -s "$PWD/src" "$candidate/src"
 )
 
 cp uv.lock "$candidate/previous.lock"
+rollback=true
 mv "$candidate/uv.lock" uv.lock
-uv sync --frozen || {
-    mv "$candidate/previous.lock" uv.lock
-    exit 1
-}
+uv sync --frozen
+rollback=false

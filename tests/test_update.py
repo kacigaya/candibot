@@ -7,7 +7,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.mark.parametrize("failure", ["lock", "audit", "run", "sync", ""])
+@pytest.mark.parametrize("failure", ["lock", "audit", "run", "sync", "interrupt", ""])
 def testUpdatePublishesOnlyCheckedVersions(tmp_path, failure):
     for name in ("pyproject.toml", ".python-version", "LICENSE"):
         (tmp_path / name).touch()
@@ -23,6 +23,9 @@ if [ "$1" = lock ]; then
 fi
 if [ "$1" = sync ]; then
     test "$(cat "$PROJECT/uv.lock")" = candidate
+    if [ "$FAIL" = interrupt ]; then
+        kill -TERM "$PPID"
+    fi
 else
     test "$(cat "$PROJECT/uv.lock")" = original
 fi
@@ -33,7 +36,7 @@ test "$1" != "$FAIL"
     result = subprocess.run([ROOT / "scripts/update.sh"], cwd=tmp_path, env=env, check=False)
 
     steps = ["lock", "audit", "run", "sync"]
-    expected = steps[: steps.index(failure) + 1] if failure else steps
+    expected = steps[: steps.index(failure) + 1] if failure in steps else steps
     assert (tmp_path / "calls").read_text().splitlines() == expected
     assert (result.returncode != 0) == bool(failure)
     assert lock.read_text() == ("original" if failure else "candidate\n")
