@@ -57,8 +57,12 @@ def testOfflineServiceKeepsOnlyCompatibleRuntimeLock(tmp_path, stale):
     for name in ("pyproject.toml", ".python-version", "LICENSE", "uv.lock"):
         (tmp_path / name).write_bytes((ROOT / name).read_bytes())
     (tmp_path / "src").mkdir()
-    runtime = tmp_path / "data/runtime"
-    runtime.mkdir(parents=True)
+    storage = tmp_path / "external disk" / "storage"
+    storage.mkdir(parents=True)
+    (tmp_path / "data").symlink_to(storage)
+    runtime = storage / "runtime"
+    runtime.mkdir()
+    (runtime / "src").symlink_to("../../src")
     original = (tmp_path / "uv.lock").read_text()
     previous = "# previous service run\n" + original
     if stale:
@@ -70,5 +74,7 @@ def testOfflineServiceKeepsOnlyCompatibleRuntimeLock(tmp_path, stale):
     result = subprocess.run([ROOT / "scripts/update.sh", "--service"], cwd=tmp_path, env=env, check=False)
 
     assert result.returncode != 0
+    for name in ("pyproject.toml", ".python-version", "LICENSE", "src"):
+        assert (runtime / name).samefile(tmp_path / name)
     assert lock.read_text() == (original if stale else previous)
     assert (tmp_path / "uv.lock").read_text() == original

@@ -59,7 +59,7 @@ cp config.example.toml config.toml
 
 Pour une mise à jour manuelle, lancez `./scripts/update.sh`. Cette commande modifie le fichier `uv.lock` suivi par Git. Avant un `git pull`, vérifiez les changements avec `git diff -- uv.lock`. Si vous souhaitez les conserver, mettez-les de côté avec `git stash push -- uv.lock`. Les commandes courantes `uv sync` et `uv run` réutilisent les versions de ce fichier.
 
-Le service quotidien utilise `./scripts/update.sh --service`. Il conserve son propre fichier `data/runtime/uv.lock` et son environnement `data/runtime/.venv` hors de Git. Les mises à jour automatiques laissent le fichier du dépôt intact. Si les dépendances déclarées changent après un `git pull`, le service vérifie son fichier avec `uv lock --check --offline`. En cas d’incompatibilité, il reprend les versions du dépôt avant de chercher les mises à jour. Le démarrage avec `--locked` refuse un fichier incompatible avec le projet.
+Le service quotidien utilise `./scripts/update.sh --service`. Il conserve son propre fichier `data/runtime/uv.lock` et son environnement `data/runtime/.venv` hors de Git. Les mises à jour automatiques laissent le fichier du dépôt intact. Si `data` pointe vers un autre disque, le script relie les fichiers du service au chemin absolu du dépôt. Si les dépendances déclarées changent après un `git pull`, le service vérifie son fichier avec `uv lock --check --offline`. En cas d’incompatibilité, il reprend les versions du dépôt avant de chercher les mises à jour. Le démarrage avec `--locked` refuse un fichier incompatible avec le projet.
 
 Le service systemd ci-dessous lance `uv self update` avant chaque passage. Si la mise à jour échoue ou dépasse 60 secondes, le bot utilise la version installée. Cette commande nécessite une installation autonome de `uv`.
 
@@ -322,7 +322,7 @@ Pour archiver `daily.log` chaque jour, enregistrez cette règle dans `/etc/logro
 
 Le nommage suit une convention propre au projet (camelCase), vérifiée par `tests/test_naming.py`. Voir [CONTRIBUTING.md](CONTRIBUTING.md).
 
-La CI (`.github/workflows/ci.yml`) lance ces trois vérifications à chaque push sur `main` et sur chaque pull request.
+La CI (`.github/workflows/ci.yml`) lance ces trois vérifications en parallèle sur deux environnements à chaque push sur `main` et sur chaque pull request. Le premier utilise les versions de `uv.lock` du dépôt. Le second utilise les versions validées par `./scripts/update.sh --service`.
 
 ```bash
 uv run pytest -q

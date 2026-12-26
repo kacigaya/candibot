@@ -1,12 +1,15 @@
 #!/bin/sh
 set -eu
 
+root=$(pwd -P)
 if [ "${1:-}" = --service ]; then
     mkdir -p data/runtime
     cd data/runtime
     for item in pyproject.toml .python-version LICENSE src; do
-        if [ ! -L "$item" ]; then
-            ln -s "../../$item" "$item"
+        if [ -L "$item" ]; then
+            ln -sfn "$root/$item" "$item"
+        else
+            ln -sT "$root/$item" "$item"
         fi
     done
 fi
@@ -23,11 +26,11 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
 if [ "${1:-}" = --service ] && { [ ! -f uv.lock ] || ! uv lock --check --offline; }; then
-    cp ../../uv.lock "$candidate/baseline.lock"
+    cp "$root/uv.lock" "$candidate/baseline.lock"
     mv "$candidate/baseline.lock" uv.lock
 fi
 cp pyproject.toml .python-version LICENSE uv.lock "$candidate/"
-ln -s "$PWD/src" "$candidate/src"
+ln -s "$root/src" "$candidate/src"
 (
     cd "$candidate"
     uv lock --upgrade --no-build

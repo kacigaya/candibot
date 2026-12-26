@@ -14,7 +14,7 @@ wheels/
 .ruff_cache/
 
 # Données personnelles, profil navigateur, base et secrets
-data/
+data
 config.toml
 .env
 .env.*
