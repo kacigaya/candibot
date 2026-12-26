@@ -3,6 +3,7 @@ set -eu
 
 candidate=$(mktemp -d ./.update.XXXXXXXX)
 trap 'rm -rf "$candidate"' EXIT
+trap 'exit 1' HUP INT TERM
 cp pyproject.toml .python-version LICENSE uv.lock "$candidate/"
 ln -s "$PWD/src" "$candidate/src"
 (
