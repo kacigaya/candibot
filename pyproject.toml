@@ -9,14 +9,14 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
-    "webskrap==4.5.0",
+    "webskrap>=4.5.0",
 ]
 
 [project.scripts]
 candibot = "candibot.cli.main:main"
 
 [build-system]
-requires = ["uv_build>=0.12.5,<0.13.0"]
+requires = ["uv_build>=0.12.5"]
 build-backend = "uv_build"
 
 [dependency-groups]
@@ -31,3 +31,6 @@ line-length = 110
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "BLE"]
 ignore = ["E501"]  # le formateur gère la longueur ; les prompts restent en prose
+
+[tool.uv]
+upgrade = true

@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://www.python.org/"><img alt="Python 3.12 ou plus récent" src="https://shieldcn.dev/badge/Python-3.12%2B-3776ab.svg?variant=secondary&amp;logo=python"></a>
   <a href="https://docs.astral.sh/uv/"><img alt="uv" src="https://shieldcn.dev/badge/uv-gestionnaire%20de%20paquets-de5fe9.svg?variant=secondary&amp;logo=uv"></a>
-  <a href="https://github.com/kacigaya/webskrap"><img alt="Navigateur WebSkrap" src="https://shieldcn.dev/badge/WebSkrap-4.5.0-2ead33.svg?variant=secondary"></a>
+  <a href="https://github.com/kacigaya/webskrap"><img alt="Navigateur WebSkrap" src="https://shieldcn.dev/badge/WebSkrap-latest-2ead33.svg?variant=secondary"></a>
   <a href="https://opencode.ai/"><img alt="Modèles gratuits OpenCode" src="https://shieldcn.dev/badge/OpenCode-mod%C3%A8les%20gratuits-171717.svg?variant=secondary"></a>
   <img alt="Compatible Linux" src="https://shieldcn.dev/badge/Linux-compatible-171717.svg?variant=secondary&amp;logo=linux">
   <a href="https://github.com/kacigaya/candibot/blob/main/LICENSE"><img alt="Licence MIT" src="https://shieldcn.dev/github/license/kacigaya/candibot.svg?variant=secondary"></a>
@@ -56,6 +56,11 @@ uv sync
 uv run webskrap install
 cp config.example.toml config.toml
 ```
+
+`uv sync` et `uv run` recherchent la dernière version stable compatible de chaque dépendance Python et mettent à jour `uv.lock` si nécessaire.
+Le service systemd ci-dessous lance `uv self update` avant chaque passage. Si la mise à jour échoue ou dépasse 60 secondes, le bot utilise la version installée. Cette commande nécessite une installation autonome de `uv`.
+
+Le service vérifie ensuite la dernière version stable de Chrome for Testing avec `uv run python -m candibot.cli.chromium`. WebSkrap la télécharge si elle manque. Une fois la version vérifiée, le service supprime les anciennes installations de la même plateforme dans le cache WebSkrap de l’utilisateur. Il conserve les versions encore en cours d’utilisation jusqu’à un prochain passage. En cas d’échec ou après cinq minutes, le service poursuit le lancement avec le navigateur disponible.
 
 Ensuite :
 
@@ -220,6 +225,7 @@ Ce contrôle a lieu avant la notation et avant chaque envoi. Les doublons écart
 ## Passage quotidien
 
 Un timer systemd peut lancer `candibot run --send` chaque jour. Remplacez `/chemin/vers/candibot`, `vous` et les entrées de `PATH` par vos valeurs.
+Après chaque passage, `uv cache prune` nettoie les entrées orphelines et les environnements temporaires du cache partagé par les projets du même utilisateur. Le service limite le nettoyage à 60 secondes et ignore les erreurs de cette étape.
 
 `/etc/systemd/system/candibot.service` :
 
@@ -235,8 +241,14 @@ User=vous
 WorkingDirectory=/chemin/vers/candibot
 # uv, l'agent de llm.agent et bwrap doivent être dans le PATH.
 Environment=PATH=/home/vous/.local/bin:/home/vous/.opencode/bin:/usr/local/bin:/usr/bin:/bin
+ExecStartPre=-/usr/bin/timeout 60 /home/vous/.local/bin/uv self update
+ExecStartPre=-/usr/bin/timeout 300 /home/vous/.local/bin/uv run python -m candibot.cli.chromium
 # Le verrou empêche deux passages de partager le profil navigateur.
 ExecStart=/usr/bin/flock -n /chemin/vers/candibot/data/candibot.lock uv run candibot run --send
+ExecStopPost=-/usr/bin/timeout 60 /home/vous/.local/bin/uv cache prune
+ExecStopPost=-/usr/bin/find data/logs -maxdepth 1 -regextype posix-extended -type f -regex "data/logs/(dry-run|send)-[0-9]+[.]log" -mmin +43200 -delete
+ExecStopPost=-/usr/bin/flock -n data/candibot.lock .venv/bin/python -m candibot.cli.shots
+ExecStopPost=-/usr/bin/flock -n data/candibot.lock .venv/bin/python -m candibot.cli.browser_cache
 StandardOutput=append:/chemin/vers/candibot/data/logs/daily.log
 StandardError=append:/chemin/vers/candibot/data/logs/daily.log
 TimeoutStartSec=3h
@@ -267,6 +279,34 @@ journalctl -u candibot.service -n 50      # dernier passage
 Le passage quotidien n'attend pas de code HelloWork. Si la session expire, les offres passent en `needs_review` et vous recevez un email. Relancez alors à la main avec `--wait-code` pour vous reconnecter.
 
 Un passage échoue s'il ne trouve aucune offre dans les résultats, ou si, avec `--send`, aucun des envois tentés n'est confirmé. Au 3ᵉ échec d'affilée, candibot envoie un email d'alerte (si `[mail]` est rempli), une seule fois par série. Lancez alors `uv run candibot check`.
+
+### Nettoyage des caches Chromium
+
+Après chaque passage, le service supprime uniquement `Default/Cache` et `Default/Code Cache` dans les profils `data/browser/` et `data/browser-indeed/`. Les cookies et les données de session restent en place. Le nettoyage attend le prochain passage si Candibot détient le verrou ou si Chromium utilise encore le profil.
+
+### Conservation des captures et des journaux
+
+Après chaque passage, le service supprime les captures PNG de plus de 30 jours dans `data/shots/` pour les offres `applied`, `rejected` ou `external`. Il conserve les captures des dossiers à vérifier, les fichiers sans offre identifiée et les fichiers HTML. Si le verrou de Candibot est occupé, le nettoyage attend le prochain passage.
+
+Après chaque passage, le service supprime les fichiers numérotés `dry-run-*.log` et `send-*.log` de plus de 30 jours dans `data/logs/`.
+
+Pour archiver `daily.log` chaque jour, enregistrez cette règle dans `/etc/logrotate.d/candibot`. Adaptez le chemin, le nom d’utilisateur et le groupe. Vérifiez que `logrotate.timer` est actif. Lors de chaque rotation, logrotate supprime les archives de plus de 30 jours et conserve au maximum 30 archives. Il attend la rotation suivante pour compresser la dernière archive.
+
+```text
+/chemin/vers/candibot/data/logs/daily.log {
+    su vous groupe
+    daily
+    rotate 30
+    maxage 30
+    dateext
+    dateyesterday
+    compress
+    delaycompress
+    missingok
+    notifempty
+    create 0600 vous groupe
+}
+```
 
 ## Développement
 
