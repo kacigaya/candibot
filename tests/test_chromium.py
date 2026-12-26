@@ -31,8 +31,8 @@ def testPruneKeepsNewestAndUnrelatedFiles(tmp_path):
 def testPruneDefersRunningBrowser(tmp_path):
     old = makeBrowser(tmp_path, "99.0.0.1")
     latest = makeBrowser(tmp_path, "100.0.0.1")
-    shutil.copy("/bin/sleep", old)
-    with subprocess.Popen(["sleep", "30"], executable=old) as process:
+    sleeper = shutil.copy("/bin/sleep", old.parent)
+    with subprocess.Popen([sleeper, "30"]) as process:
         try:
             pruneBrowsers(tmp_path, latest)
             assert process.poll() is None
