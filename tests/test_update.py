@@ -1,5 +1,7 @@
 import os
+import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -48,3 +50,25 @@ test "$1" != "$FAIL"
         assert lock.read_text() == "original"
     assert (project / "uv.lock").read_text() == ("original" if failure else "candidate\n")
     assert not list(project.glob(".update.*"))
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def testOfflineServiceKeepsOnlyCompatibleRuntimeLock(tmp_path, stale):
+    for name in ("pyproject.toml", ".python-version", "LICENSE", "uv.lock"):
+        (tmp_path / name).write_bytes((ROOT / name).read_bytes())
+    (tmp_path / "src").mkdir()
+    runtime = tmp_path / "data/runtime"
+    runtime.mkdir(parents=True)
+    original = (tmp_path / "uv.lock").read_text()
+    previous = "# previous service run\n" + original
+    if stale:
+        previous = re.sub(r'(name = "webskrap", specifier = ")[^"]+', r"\g<1>==0", previous)
+    lock = runtime / "uv.lock"
+    lock.write_text(previous)
+    os.utime(lock, (2000000000, 2000000000))
+    env = dict(os.environ, UV_OFFLINE="1", UV_CACHE_DIR=str(tmp_path / "cache"), UV_PYTHON=sys.executable)
+    result = subprocess.run([ROOT / "scripts/update.sh", "--service"], cwd=tmp_path, env=env, check=False)
+
+    assert result.returncode != 0
+    assert lock.read_text() == (original if stale else previous)
+    assert (tmp_path / "uv.lock").read_text() == original

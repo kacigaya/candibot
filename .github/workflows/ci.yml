@@ -27,7 +27,7 @@ jobs:
       - name: Verify that the service kept the committed lockfile
         run: git diff --exit-code -- uv.lock
       - name: Check startup without PyPI
-        run: UV_CACHE_DIR="$(mktemp -d)" uv run --project data/runtime --offline --frozen candibot --help
+        run: UV_CACHE_DIR="$(mktemp -d)" uv run --project data/runtime --offline --locked candibot --help
       - name: Lint
         run: uv run --project data/runtime --no-sync ruff check .
       - name: Format

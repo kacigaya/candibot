@@ -9,9 +9,6 @@ if [ "${1:-}" = --service ]; then
             ln -s "../../$item" "$item"
         fi
     done
-    if [ ! -f uv.lock ]; then
-        cp ../../uv.lock uv.lock
-    fi
 fi
 
 candidate=$(mktemp -d ./.update.XXXXXXXX)
@@ -24,6 +21,11 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
+
+if [ "${1:-}" = --service ] && { [ ! -f uv.lock ] || ! uv lock --check --offline; }; then
+    cp ../../uv.lock "$candidate/baseline.lock"
+    mv "$candidate/baseline.lock" uv.lock
+fi
 cp pyproject.toml .python-version LICENSE uv.lock "$candidate/"
 ln -s "$PWD/src" "$candidate/src"
 (
