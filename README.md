@@ -52,15 +52,15 @@
 ```bash
 git clone https://github.com/kacigaya/candibot.git
 cd candibot
-uv sync
+./scripts/update.sh
 uv run webskrap install
 cp config.example.toml config.toml
 ```
 
-`uv sync` et `uv run` recherchent la dernière version stable compatible de chaque dépendance Python et mettent à jour `uv.lock` si nécessaire.
+Pour rechercher les dernières versions compatibles à tout moment, lancez `./scripts/update.sh`. Les commandes courantes `uv sync` et `uv run` réutilisent les versions de `uv.lock` tant que les dépendances déclarées restent identiques.
 Le service systemd ci-dessous lance `uv self update` avant chaque passage. Si la mise à jour échoue ou dépasse 60 secondes, le bot utilise la version installée. Cette commande nécessite une installation autonome de `uv`.
 
-Avant le passage quotidien, `scripts/update.sh` sélectionne les dernières versions compatibles, sans délai ni plafond de version majeure pour WebSkrap. Il vérifie les avis de sécurité avec `uv audit`, puis teste les imports de Candibot dans un environnement temporaire. Si la résolution, l’audit ou les imports échouent, le service conserve l’environnement installé. L’audit ne détecte que les problèmes connus. Le test des imports exécute du code avec les droits du compte du service.
+Avant le passage quotidien, `scripts/update.sh` sélectionne les dernières versions compatibles, sans délai ni plafond de version majeure pour WebSkrap. Il vérifie les avis de sécurité avec `uv audit`, puis teste les imports de Candibot dans un environnement temporaire. Le script remplace `uv.lock` après ces contrôles. Si la résolution, l’audit ou les imports échouent, il conserve le fichier et l’environnement installés. L’audit ne détecte que les problèmes connus. Le test des imports exécute du code avec les droits du compte du service.
 
 Le service vérifie ensuite la dernière version stable de Chrome for Testing avec `uv run --no-sync python -m candibot.cli.chromium`. WebSkrap la télécharge si elle manque. Une fois la version vérifiée, le service supprime les anciennes installations inutilisées de la même plateforme dans le cache WebSkrap. Le passage quotidien utilise l’environnement installé avec `uv run --no-sync`, même si PyPI est indisponible.
 

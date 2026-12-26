@@ -21,7 +21,7 @@ jobs:
       - name: Check and install dependencies
         run: ./scripts/update.sh
       - name: Check startup without PyPI
-        run: UV_CACHE_DIR="$(mktemp -d)" uv run --offline --no-sync candibot --help
+        run: UV_CACHE_DIR="$(mktemp -d)" uv run --offline candibot --help
       - name: Lint
         run: uv run --no-sync ruff check .
       - name: Format
