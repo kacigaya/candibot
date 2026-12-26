@@ -20,6 +20,8 @@ jobs:
           enable-cache: true
       - name: Check committed lockfile
         run: uv lock --check
+      - name: Check startup with committed dependencies
+        run: uv run --locked candibot --help
       - name: Check and install dependencies
         run: ./scripts/update.sh
       - name: Check startup without PyPI
