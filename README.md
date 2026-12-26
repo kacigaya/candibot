@@ -60,7 +60,9 @@ cp config.example.toml config.toml
 `uv sync` et `uv run` recherchent la dernière version stable compatible de chaque dépendance Python et mettent à jour `uv.lock` si nécessaire.
 Le service systemd ci-dessous lance `uv self update` avant chaque passage. Si la mise à jour échoue ou dépasse 60 secondes, le bot utilise la version installée. Cette commande nécessite une installation autonome de `uv`.
 
-Le service vérifie ensuite la dernière version stable de Chrome for Testing avec `uv run python -m candibot.cli.chromium`. WebSkrap la télécharge si elle manque. Une fois la version vérifiée, le service supprime les anciennes installations de la même plateforme dans le cache WebSkrap de l’utilisateur. Il conserve les versions encore en cours d’utilisation jusqu’à un prochain passage. En cas d’échec ou après cinq minutes, le service poursuit le lancement avec le navigateur disponible.
+Avant le passage quotidien, `scripts/update.sh` sélectionne les dernières versions compatibles, sans délai ni plafond de version majeure pour WebSkrap. Il vérifie les avis de sécurité avec `uv audit`, puis teste les imports de Candibot dans un environnement temporaire. Si la résolution, l’audit ou les imports échouent, le service conserve l’environnement installé. L’audit ne détecte que les problèmes connus. Le test des imports exécute du code avec les droits du compte du service.
+
+Le service vérifie ensuite la dernière version stable de Chrome for Testing avec `uv run --no-sync python -m candibot.cli.chromium`. WebSkrap la télécharge si elle manque. Une fois la version vérifiée, le service supprime les anciennes installations inutilisées de la même plateforme dans le cache WebSkrap. Le passage quotidien utilise l’environnement installé avec `uv run --no-sync`, même si PyPI est indisponible.
 
 Ensuite :
 
@@ -225,6 +227,8 @@ Ce contrôle a lieu avant la notation et avant chaque envoi. Les doublons écart
 ## Passage quotidien
 
 Un timer systemd peut lancer `candibot run --send` chaque jour. Remplacez `/chemin/vers/candibot`, `vous` et les entrées de `PATH` par vos valeurs.
+Pour un lancement manuel pendant cette période, utilisez `flock -n data/candibot.lock uv run --no-sync candibot run` pour partager le verrou du service.
+
 Après chaque passage, `uv cache prune` nettoie les entrées orphelines et les environnements temporaires du cache partagé par les projets du même utilisateur. Le service limite le nettoyage à 60 secondes et ignore les erreurs de cette étape.
 
 `/etc/systemd/system/candibot.service` :
@@ -242,7 +246,8 @@ WorkingDirectory=/chemin/vers/candibot
 # uv, l'agent de llm.agent et bwrap doivent être dans le PATH.
 Environment=PATH=/home/vous/.local/bin:/home/vous/.opencode/bin:/usr/local/bin:/usr/bin:/bin
 ExecStartPre=-/usr/bin/timeout 60 /home/vous/.local/bin/uv self update
-ExecStartPre=-/usr/bin/timeout 300 /home/vous/.local/bin/uv run python -m candibot.cli.chromium
+ExecStartPre=-/usr/bin/flock -n data/candibot.lock /usr/bin/timeout 300 ./scripts/update.sh
+ExecStartPre=-/usr/bin/flock -n data/candibot.lock /usr/bin/timeout 300 /home/vous/.local/bin/uv run --no-sync python -m candibot.cli.chromium
 # Le verrou empêche deux passages de partager le profil navigateur.
 ExecStart=/usr/bin/flock -n /chemin/vers/candibot/data/candibot.lock uv run --no-sync candibot run --send
 ExecStopPost=-/usr/bin/timeout 60 /home/vous/.local/bin/uv cache prune
