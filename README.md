@@ -244,7 +244,7 @@ Environment=PATH=/home/vous/.local/bin:/home/vous/.opencode/bin:/usr/local/bin:/
 ExecStartPre=-/usr/bin/timeout 60 /home/vous/.local/bin/uv self update
 ExecStartPre=-/usr/bin/timeout 300 /home/vous/.local/bin/uv run python -m candibot.cli.chromium
 # Le verrou empêche deux passages de partager le profil navigateur.
-ExecStart=/usr/bin/flock -n /chemin/vers/candibot/data/candibot.lock uv run candibot run --send
+ExecStart=/usr/bin/flock -n /chemin/vers/candibot/data/candibot.lock uv run --no-sync candibot run --send
 ExecStopPost=-/usr/bin/timeout 60 /home/vous/.local/bin/uv cache prune
 ExecStopPost=-/usr/bin/find data/logs -maxdepth 1 -regextype posix-extended -type f -regex "data/logs/(dry-run|send)-[0-9]+[.]log" -mmin +43200 -delete
 ExecStopPost=-/usr/bin/flock -n data/candibot.lock .venv/bin/python -m candibot.cli.shots
