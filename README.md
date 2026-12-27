@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://www.python.org/"><img alt="Python 3.12 ou plus récent" src="https://shieldcn.dev/badge/Python-3.12%2B-3776ab.svg?variant=secondary&amp;logo=python"></a>
   <a href="https://docs.astral.sh/uv/"><img alt="uv" src="https://shieldcn.dev/badge/uv-gestionnaire%20de%20paquets-de5fe9.svg?variant=secondary&amp;logo=uv"></a>
-  <a href="https://github.com/kacigaya/webskrap"><img alt="Navigateur WebSkrap" src="https://shieldcn.dev/badge/WebSkrap-4.5.0-2ead33.svg?variant=secondary"></a>
+  <a href="https://github.com/kacigaya/webskrap"><img alt="Navigateur WebSkrap" src="https://shieldcn.dev/badge/WebSkrap-latest-2ead33.svg?variant=secondary"></a>
   <a href="https://opencode.ai/"><img alt="Modèles gratuits OpenCode" src="https://shieldcn.dev/badge/OpenCode-mod%C3%A8les%20gratuits-171717.svg?variant=secondary"></a>
   <img alt="Compatible Linux" src="https://shieldcn.dev/badge/Linux-compatible-171717.svg?variant=secondary&amp;logo=linux">
   <a href="https://github.com/kacigaya/candibot/blob/main/LICENSE"><img alt="Licence MIT" src="https://shieldcn.dev/github/license/kacigaya/candibot.svg?variant=secondary"></a>
@@ -52,10 +52,20 @@
 ```bash
 git clone https://github.com/kacigaya/candibot.git
 cd candibot
-uv sync
+./scripts/update.sh
 uv run webskrap install
 cp config.example.toml config.toml
 ```
+
+Pour une mise à jour manuelle, lancez `./scripts/update.sh`. Cette commande modifie le fichier `uv.lock` suivi par Git. Avant un `git pull`, vérifiez les changements avec `git diff -- uv.lock`. Si vous souhaitez les conserver, mettez-les de côté avec `git stash push -- uv.lock`. Les commandes courantes `uv sync` et `uv run` réutilisent les versions de ce fichier.
+
+Le service quotidien utilise `./scripts/update.sh --service`. Il conserve son propre fichier `data/runtime/uv.lock` et son environnement `data/runtime/.venv` hors de Git. Les mises à jour automatiques laissent le fichier du dépôt intact. Si `data` pointe vers un autre disque, le script relie les fichiers du service au chemin absolu du dépôt. Si les dépendances déclarées changent après un `git pull`, le service vérifie son fichier avec `uv lock --check --offline`. En cas d’incompatibilité, il reprend les versions du dépôt avant de chercher les mises à jour. Le démarrage avec `--locked` refuse un fichier incompatible avec le projet.
+
+Le service systemd ci-dessous lance `uv self update` avant chaque passage. Si la mise à jour échoue ou dépasse 60 secondes, le bot utilise la version installée. Cette commande nécessite une installation autonome de `uv`.
+
+Avant le passage quotidien, le service sélectionne les dernières versions compatibles, sans délai ni plafond de version majeure pour WebSkrap. Il vérifie les avis de sécurité avec `uv audit`, puis teste les imports de Candibot dans un environnement temporaire. Le script remplace `data/runtime/uv.lock` après ces contrôles. Si la résolution, l’audit ou les imports échouent, il conserve le fichier et l’environnement installés. Si la synchronisation échoue ou reçoit un signal d’arrêt, le script rétablit le fichier précédent. L’audit ne détecte que les problèmes connus. Le test des imports exécute du code avec les droits du compte du service.
+
+Le service vérifie ensuite la dernière version stable de Chrome for Testing avec `uv run --project data/runtime --locked python -m candibot.cli.chromium`. WebSkrap la télécharge si elle manque. Une fois la version vérifiée, le service supprime les anciennes installations inutilisées de la même plateforme dans le cache WebSkrap. Avant de lancer le bot, `uv run --project data/runtime --locked` synchronise l’environnement avec `data/runtime/uv.lock` sans rechercher de nouvelles versions. Si PyPI est indisponible, le démarrage reste possible quand les paquets nécessaires sont déjà installés ou en cache.
 
 Ensuite :
 
@@ -220,6 +230,9 @@ Ce contrôle a lieu avant la notation et avant chaque envoi. Les doublons écart
 ## Passage quotidien
 
 Un timer systemd peut lancer `candibot run --send` chaque jour. Remplacez `/chemin/vers/candibot`, `vous` et les entrées de `PATH` par vos valeurs.
+Après le premier passage du service, pour utiliser ses dépendances et son verrou, utilisez `flock -n data/candibot.lock uv run --project data/runtime --locked candibot run`.
+
+Après chaque passage, `uv cache prune` nettoie les entrées orphelines et les environnements temporaires du cache partagé par les projets du même utilisateur. Le service limite le nettoyage à 60 secondes et ignore les erreurs de cette étape.
 
 `/etc/systemd/system/candibot.service` :
 
@@ -235,8 +248,15 @@ User=vous
 WorkingDirectory=/chemin/vers/candibot
 # uv, l'agent de llm.agent et bwrap doivent être dans le PATH.
 Environment=PATH=/home/vous/.local/bin:/home/vous/.opencode/bin:/usr/local/bin:/usr/bin:/bin
+ExecStartPre=-/usr/bin/timeout 60 /home/vous/.local/bin/uv self update
+ExecStartPre=-/usr/bin/flock -n data/candibot.lock /usr/bin/timeout 300 ./scripts/update.sh --service
+ExecStartPre=-/usr/bin/flock -n data/candibot.lock /usr/bin/timeout 300 /home/vous/.local/bin/uv run --project data/runtime --locked python -m candibot.cli.chromium
 # Le verrou empêche deux passages de partager le profil navigateur.
-ExecStart=/usr/bin/flock -n /chemin/vers/candibot/data/candibot.lock uv run candibot run --send
+ExecStart=/usr/bin/flock -n /chemin/vers/candibot/data/candibot.lock uv run --project data/runtime --locked candibot run --send
+ExecStopPost=-/usr/bin/timeout 60 /home/vous/.local/bin/uv cache prune
+ExecStopPost=-/usr/bin/find data/logs -maxdepth 1 -regextype posix-extended -type f -regex "data/logs/(dry-run|send)-[0-9]+[.]log" -mmin +43200 -delete
+ExecStopPost=-/usr/bin/flock -n data/candibot.lock data/runtime/.venv/bin/python -m candibot.cli.shots
+ExecStopPost=-/usr/bin/flock -n data/candibot.lock data/runtime/.venv/bin/python -m candibot.cli.browser_cache
 StandardOutput=append:/chemin/vers/candibot/data/logs/daily.log
 StandardError=append:/chemin/vers/candibot/data/logs/daily.log
 TimeoutStartSec=3h
@@ -268,13 +288,43 @@ Le passage quotidien n'attend pas de code HelloWork. Si la session expire, les o
 
 Un passage échoue s'il ne trouve aucune offre dans les résultats, ou si, avec `--send`, aucun des envois tentés n'est confirmé. Au 3ᵉ échec d'affilée, candibot envoie un email d'alerte (si `[mail]` est rempli), une seule fois par série. Lancez alors `uv run candibot check`.
 
+### Nettoyage des caches Chromium
+
+Après chaque passage, le service supprime uniquement `Default/Cache` et `Default/Code Cache` dans les profils `data/browser/` et `data/browser-indeed/`. Les cookies et les données de session restent en place.
+
+Le service suit le lien symbolique `data` si vous stockez les données sur un autre disque. Il ignore les liens symboliques vers un profil, son dossier `Default` ou un cache. Si Candibot détient le verrou, le nettoyage attend le prochain passage. Le service ignore aussi chaque profil tant que son fichier `SingletonLock` existe, même après un arrêt forcé de Chromium.
+
+### Conservation des captures et des journaux
+
+Après chaque passage, le service supprime les captures PNG de plus de 30 jours dans `data/shots/` pour les offres `applied`, `rejected` ou `external`. Il conserve les captures des dossiers à vérifier, les fichiers sans offre identifiée et les fichiers HTML. Si le verrou de Candibot est occupé, le nettoyage attend le prochain passage.
+
+Après chaque passage, le service supprime les fichiers numérotés `dry-run-*.log` et `send-*.log` de plus de 30 jours dans `data/logs/`.
+
+Pour archiver `daily.log` chaque jour, enregistrez cette règle dans `/etc/logrotate.d/candibot`. Adaptez le chemin, le nom d’utilisateur et le groupe. Vérifiez que `logrotate.timer` est actif. Lors de chaque rotation, logrotate supprime les archives de plus de 30 jours et conserve au maximum 30 archives. Il attend la rotation suivante pour compresser la dernière archive.
+
+```text
+/chemin/vers/candibot/data/logs/daily.log {
+    su vous groupe
+    daily
+    rotate 30
+    maxage 30
+    dateext
+    dateyesterday
+    compress
+    delaycompress
+    missingok
+    notifempty
+    create 0600 vous groupe
+}
+```
+
 ## Développement
 
 `tests/test_apply_browser.py`, `tests/test_apply_indeed_browser.py` et `tests/test_apply_lba_browser.py` parcourent les formulaires de candidature dans Chromium, contre des pages HelloWork, Indeed et La bonne alternance simulées, sans réseau. Ces tests nécessitent Chrome for Testing.
 
 Le nommage suit une convention propre au projet (camelCase), vérifiée par `tests/test_naming.py`. Voir [CONTRIBUTING.md](CONTRIBUTING.md).
 
-La CI (`.github/workflows/ci.yml`) lance ces trois vérifications à chaque push sur `main` et sur chaque pull request.
+La CI (`.github/workflows/ci.yml`) lance ces trois vérifications en parallèle sur deux environnements à chaque push sur `main` et sur chaque pull request. Le premier utilise les versions de `uv.lock` du dépôt. Le second utilise les versions validées par `./scripts/update.sh --service`.
 
 ```bash
 uv run pytest -q

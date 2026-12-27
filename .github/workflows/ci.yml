@@ -11,23 +11,37 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [".", "data/runtime"]
     steps:
       - uses: actions/checkout@v7
       # Pinned exactly: setup-uv publishes no floating major tag.
       - uses: astral-sh/setup-uv@v10.3.0
         with:
+          version: "latest"
           enable-cache: true
-      - name: Install
-        run: uv sync --locked
+      - name: Check committed lockfile
+        run: uv lock --check
+      - name: Check startup with committed dependencies
+        run: uv run --locked candibot --help
+      - name: Check and install dependencies
+        if: matrix.project == 'data/runtime'
+        run: ./scripts/update.sh --service
+      - name: Verify that the service kept the committed lockfile
+        run: git diff --exit-code -- uv.lock
+      - name: Check startup without PyPI
+        run: UV_CACHE_DIR="$(mktemp -d)" uv run --project "${{ matrix.project }}" --offline --locked candibot --help
       - name: Lint
-        run: uv run ruff check .
+        run: uv run --project "${{ matrix.project }}" --no-sync ruff check .
       - name: Format
-        run: uv run ruff format --check .
+        run: uv run --project "${{ matrix.project }}" --no-sync ruff format --check .
       # tests/test_apply_browser.py drives a real Chromium against simulated pages.
       - name: Install Chromium
-        run: uv run webskrap install
+        run: uv run --project "${{ matrix.project }}" --no-sync webskrap install
       # Ubuntu's AppArmor blocks the unprivileged user namespaces that the Chromium sandbox needs.
       - name: Allow Chromium sandbox
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Test
-        run: uv run pytest -q
+        run: uv run --project "${{ matrix.project }}" --no-sync pytest -q

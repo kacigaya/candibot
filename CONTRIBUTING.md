@@ -3,7 +3,7 @@
 ## Mise en place
 
 ```bash
-uv sync
+./scripts/update.sh
 uv run webskrap install
 ```
 
