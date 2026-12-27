@@ -32,3 +32,20 @@ def testClearSkipsLinkedProfilesAndCaches(tmp_path):
     clearBrowserCaches(tmp_path)
     assert (other / "Default" / "Cache").is_dir()
     assert (default / "Code Cache").is_symlink()
+
+
+def testClearFollowsLinkedDataButSkipsLinkedDefault(tmp_path):
+    storage = tmp_path / "storage"
+    cache = storage / "browser" / "Default" / "Cache"
+    cache.mkdir(parents=True)
+    other = tmp_path / "other"
+    (other / "Cache").mkdir(parents=True)
+    (storage / "browser-indeed").mkdir()
+    (storage / "browser-indeed" / "Default").symlink_to(other)
+    data = tmp_path / "data"
+    data.symlink_to(storage)
+
+    clearBrowserCaches(data)
+
+    assert not cache.exists()
+    assert (other / "Cache").is_dir()

@@ -290,7 +290,9 @@ Un passage échoue s'il ne trouve aucune offre dans les résultats, ou si, avec 
 
 ### Nettoyage des caches Chromium
 
-Après chaque passage, le service supprime uniquement `Default/Cache` et `Default/Code Cache` dans les profils `data/browser/` et `data/browser-indeed/`. Les cookies et les données de session restent en place. Le nettoyage attend le prochain passage si Candibot détient le verrou ou si Chromium utilise encore le profil.
+Après chaque passage, le service supprime uniquement `Default/Cache` et `Default/Code Cache` dans les profils `data/browser/` et `data/browser-indeed/`. Les cookies et les données de session restent en place.
+
+Le service suit le lien symbolique `data` si vous stockez les données sur un autre disque. Il ignore les liens symboliques vers un profil, son dossier `Default` ou un cache. Si Candibot détient le verrou, le nettoyage attend le prochain passage. Le service ignore aussi chaque profil tant que son fichier `SingletonLock` existe, même après un arrêt forcé de Chromium.
 
 ### Conservation des captures et des journaux
 
