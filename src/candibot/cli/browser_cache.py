@@ -4,8 +4,6 @@ from pathlib import Path
 
 
 def clearBrowserCaches(dataDir: Path) -> None:
-    if dataDir.is_symlink():
-        return
     for name in ("browser", "browser-indeed"):
         profile = dataDir / name
         default = profile / "Default"
